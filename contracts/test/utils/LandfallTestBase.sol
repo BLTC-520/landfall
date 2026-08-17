@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {PoolManager} from "v4-core/src/PoolManager.sol";
 import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
 import {IHooks} from "v4-core/src/interfaces/IHooks.sol";
@@ -130,6 +131,7 @@ abstract contract LandfallTestBase is Test {
         bot.approveAll(c0, c1);
 
         _createPools();
+        _primeOracleBuffers();
         _fundEveryone();
         _addLiquidity();
         _seedReserve();
@@ -165,6 +167,14 @@ abstract contract LandfallTestBase is Test {
 
         manager.initialize(protectedKey, sqrtP);
         manager.initialize(plainKey, sqrtP);
+    }
+
+    /// @dev Mirrors `script/Deploy.s.sol`: the ring buffer is primed at deploy so the oracle's
+    ///      per-swap cost is flat rather than carrying a 17k surcharge for the first 256 swaps.
+    function _primeOracleBuffers() private {
+        for (uint16 i; i < 256; i += 64) {
+            hook.growBuffer(protectedId, i, i + 64);
+        }
     }
 
     function _fundEveryone() private {
@@ -252,6 +262,24 @@ abstract contract LandfallTestBase is Test {
         );
     }
 
+    /// @notice Swap through the ordinary test router while carrying hookData.
+    /// @dev Used to prove an untrusted caller cannot claim someone else's arrival.
+    function swapRouterWithHookData(PoolKey memory key, uint256 usdcIn, bytes memory hookData)
+        internal
+        returns (BalanceDelta)
+    {
+        return swapRouter.swap(
+            key,
+            SwapParams({
+                zeroForOne: true,
+                amountSpecified: -int256(usdcIn),
+                sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1
+            }),
+            PoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
+            hookData
+        );
+    }
+
     function swapUsdcForWeth(PoolKey memory key, uint256 usdcIn) internal returns (BalanceDelta) {
         return _plainSwap(key, true, usdcIn, 0);
     }
@@ -279,19 +307,29 @@ abstract contract LandfallTestBase is Test {
         });
     }
 
+    /// @notice Fund and approve `who` for a registration without performing it.
+    /// @dev Split out from `registerAs` because `vm.expectRevert` binds to the very next call:
+    ///      a helper that quotes first would arm the expectation against `quoteRegistration`.
+    function prepareRegistration(address who, RegisterParams memory p)
+        internal
+        returns (LandfallHook.Quote memory q)
+    {
+        q = hook.quoteRegistration(p);
+        Currency inC = p.zeroForOne ? p.key.currency0 : p.key.currency1;
+        deal(Currency.unwrap(inC), who, q.premium + 1e12);
+        vm.prank(who);
+        MockERC20(Currency.unwrap(inC)).approve(address(hook), type(uint256).max);
+        vm.deal(who, who.balance + q.bond + 1 ether);
+    }
+
     /// @notice Register as `who`, approving and paying the premium out of their balance.
     function registerAs(address who, bytes32 relayHash, RegisterParams memory p)
         internal
         returns (uint128 premium, uint96 bond)
     {
-        LandfallHook.Quote memory q = hook.quoteRegistration(p);
-        Currency inC = p.zeroForOne ? p.key.currency0 : p.key.currency1;
-        deal(Currency.unwrap(inC), who, q.premium + 1e12);
-        vm.startPrank(who);
-        MockERC20(Currency.unwrap(inC)).approve(address(hook), type(uint256).max);
-        vm.deal(who, who.balance + q.bond + 1 ether);
+        LandfallHook.Quote memory q = prepareRegistration(who, p);
+        vm.prank(who);
         (premium, bond) = hook.register{value: q.bond}(relayHash, p);
-        vm.stopPrank();
     }
 
     // ---- landing ---------------------------------------------------------------------------
@@ -314,9 +352,82 @@ abstract contract LandfallTestBase is Test {
 
     /// @notice Full destination leg: relayer fills, SpokePool invokes the handler, handler swaps.
     function landViaAcross(bytes32 relayHash, uint256 amountIn, address recipient) internal {
-        bytes memory message = abi.encode(buildInstruction(relayHash, amountIn, recipient));
+        landViaAcrossOnPool(protectedKey, relayHash, amountIn, recipient);
+    }
+
+    /// @notice Same destination leg against an arbitrary pool.
+    /// @dev Pointing this at `plainKey` gives an apples-to-apples control for the gas budget:
+    ///      identical handler, identical router path, identical swap - only the hook differs.
+    function landViaAcrossOnPool(PoolKey memory key, bytes32 relayHash, uint256 amountIn, address recipient)
+        internal
+        returns (uint256 gasUsed)
+    {
+        LandfallHandler.Instruction memory ix = LandfallHandler.Instruction({
+            relayHash: relayHash,
+            key: key,
+            zeroForOne: true,
+            recipient: recipient,
+            minAmountOut: 0,
+            fallbackRecipient: recipient
+        });
+        bytes memory message = abi.encode(ix);
         vm.prank(RELAYER);
+        uint256 g0 = gasleft();
         spoke.fillRelay(relayHash, address(handler), address(usdc), amountIn, message);
+        gasUsed = g0 - gasleft();
+    }
+
+    // ---- log decoding -----------------------------------------------------------------------
+
+    bytes32 internal constant PATH_SELECTED_TOPIC =
+        keccak256("PathSelected(bytes32,uint8,uint8,uint160,uint160,uint160,int256)");
+    bytes32 internal constant SWAP_TOPIC =
+        keccak256("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)");
+
+    struct Decision {
+        bool found;
+        bytes32 relayHash;
+        Path path;
+        DeclineReason reason;
+        uint160 locked;
+        uint160 fair;
+        uint160 spot;
+        int256 deviationBps;
+    }
+
+    /// @notice Decode the `PathSelected` emitted by the landing that just happened.
+    /// @dev The frontend reads exactly this one log for the whole Mechanism Inspector
+    ///      (frontend PRD section 6), so the tests read it the same way rather than reaching
+    ///      into storage. If the event is wrong, these tests fail.
+    function decodeDecision(Vm.Log[] memory logs) internal pure returns (Decision memory d) {
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics.length > 0 && logs[i].topics[0] == PATH_SELECTED_TOPIC) {
+                d.found = true;
+                d.relayHash = logs[i].topics[1];
+                (uint8 p, uint8 r, uint160 l, uint160 f, uint160 sp, int256 dev) =
+                    abi.decode(logs[i].data, (uint8, uint8, uint160, uint160, uint160, int256));
+                d.path = Path(p);
+                d.reason = DeclineReason(r);
+                d.locked = l;
+                d.fair = f;
+                d.spot = sp;
+                d.deviationBps = dev;
+            }
+        }
+    }
+
+    /// @notice Sum of |amount0| + |amount1| across every `Swap` event for `id`.
+    /// @dev PRD section 8.2 item 2 asks for "no `Swap` event". Real v4 always emits one, with
+    ///      zero amounts when `amountToSwap` is zero - so the substantive assertion is that the
+    ///      pool moved nothing. See DECISIONS.md D-010.
+    function swapEventMagnitude(Vm.Log[] memory logs, PoolId id) internal pure returns (uint256 total, uint256 count) {
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics.length > 1 && logs[i].topics[0] == SWAP_TOPIC && logs[i].topics[1] == PoolId.unwrap(id)) {
+                (int128 a0, int128 a1,,,,) = abi.decode(logs[i].data, (int128, int128, uint160, uint128, int24, uint24));
+                total += uint256(int256(a0 < 0 ? -a0 : a0)) + uint256(int256(a1 < 0 ? -a1 : a1));
+                count++;
+            }
+        }
     }
 
     /// @notice Origin leg, so the flight tracker and the attacker have a real message to read.

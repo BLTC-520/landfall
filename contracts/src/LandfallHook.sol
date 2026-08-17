@@ -34,15 +34,14 @@ import {
 /// @notice A Uniswap v4 hook that gives announced cross-chain arrivals a locked execution price,
 ///         and takes the trade away from the pool when the pool has been manipulated.
 ///
-/// @dev Standing constraint (PRD §15.3): Landfall can under-protect; it cannot brick the pool.
-///      Every guard in this contract falls through to an ordinary v4 swap rather than reverting.
-///      The only reverts are on the registration path, which is not in the swap hot path and
-///      where reverting is the correct answer.
+/// @dev Standing constraint (PRD section 15.3): Landfall can under-protect; it cannot brick the
+///      pool. Every guard on the swap path falls through to an ordinary v4 swap rather than
+///      reverting. The only reverts live on the registration path, which is not in the hot path
+///      and where reverting is the correct answer.
 contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallErrors {
     using StateLibrary for IPoolManager;
     using VolEMA for VolEMA.State;
     using SafeCast for uint256;
-    using SafeCast for int256;
 
     // -------------------------------------------------------------------------------------
     // constants
@@ -52,13 +51,13 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     uint256 internal constant WAD = 1e18;
     uint256 internal constant PIPS = 1_000_000; // LP fee denominator
 
-    /// @notice PRD §5.3 floor for the variable-θ clamp.
+    /// @notice PRD section 5.3 floor for the variable-theta clamp.
     uint16 public constant MIN_THETA_BPS = 8;
 
-    /// @notice PRD §5.4 — `DECLINE_TOLERANCE = 3 × bandBps`, fixed, deliberately wide.
+    /// @notice PRD section 5.4 - DECLINE_TOLERANCE = 3 x bandBps, fixed, deliberately wide.
     uint256 public constant DECLINE_TOLERANCE_MULTIPLE = 3;
 
-    /// @notice Anti-burst registration cap (PRD §7 attack 4).
+    /// @notice Anti-burst registration cap (PRD section 7 attack 4).
     uint8 public constant MAX_REGISTRATIONS_PER_BLOCK = 8;
 
     /// @dev Gas units assumed for a landing, used only to size the anti-grief bond.
@@ -79,6 +78,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     // Transient-storage slots (EVM: cancun). Path A context handed from beforeSwap to afterSwap.
     bytes32 private constant T_RELAY_HASH = keccak256("landfall.transient.relayHash");
     bytes32 private constant T_LOCKED_OUT = keccak256("landfall.transient.lockedOut");
+    bytes32 private constant T_AVAILABLE = keccak256("landfall.transient.available");
 
     // -------------------------------------------------------------------------------------
     // storage
@@ -87,10 +87,10 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     address public owner;
     LandfallReserve public reserve;
 
-    /// @notice Kill switch. PRD §7 attack 9 — forces every path to plain v4 behaviour.
+    /// @notice Kill switch. PRD section 7 attack 9 - forces every path to plain v4 behaviour.
     bool public emergencyDisabled;
 
-    /// @notice PRD §6.4 — only a trusted handler may claim an arrival on behalf of a user.
+    /// @notice PRD section 6.4 - only a trusted handler may claim an arrival on behalf of a user.
     ///         This, not a registrant-supplied address, is what binds the payout.
     mapping(address => bool) public isTrustedHandler;
 
@@ -98,20 +98,17 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     mapping(PoolId => PoolKey) public poolKeys;
     mapping(PoolId => VolEMA.State) internal _oracle;
 
-    /// @notice Per-pool band, 0 ⇒ `defaultBandBps`. PRD §13.3: MVP writes the pool default into
-    ///         each arrival, but the storage and the weighted maths are per-arrival from day one.
+    /// @notice Per-pool band, 0 means `defaultBandBps`. PRD section 13.3: the MVP writes the pool
+    ///         default into each arrival, but the storage and the weighted maths are per-arrival
+    ///         from the first commit so the upgrade needs no migration.
     mapping(PoolId => uint16) public poolBandBps;
 
-    /// @notice PRD §13.7 — per-pool K_THETA, 0 ⇒ `defaultKThetaWad`.
+    /// @notice PRD section 13.7 - per-pool K_THETA, 0 means `defaultKThetaBps`.
     mapping(PoolId => uint16) public kThetaBps;
 
-    /// @notice Σ over active arrivals of (locked output × bandBps / 10 000), per OUTPUT currency.
-    ///         The left-hand side of the solvency invariant, PRD §5.5.
+    /// @notice Sum over active arrivals of (locked output x bandBps / 10 000), per OUTPUT
+    ///         currency. The left-hand side of the solvency invariant, PRD section 5.5.
     mapping(Currency => uint256) public committedExposure;
-
-    /// @notice Bond refunds owed to registrants. Pull, not push — a land must never make an
-    ///         external call to an address a registrant chose. PRD §6.4 residual hardening.
-    mapping(address => uint256) public bondCredits;
 
     /// @notice Premium earmarked for LPs, awaiting `flushDonations`.
     mapping(PoolId => mapping(Currency => uint256)) public pendingDonation;
@@ -123,7 +120,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     uint16 public defaultBandBps = 50; // PRD section 5.3
     uint16 public interceptThresholdBps = 15; // PRD section 5.3, fixed for MVP
     bool public useVariableTheta; // PRD section 13.1 - clamp scaffolded, off by default
-    uint16 public defaultKThetaBps = 7000; // 0.70 in bps-of-WAD terms (see _kThetaWad)
+    uint16 public defaultKThetaBps = 7000; // 0.70, expressed in bps of WAD (see _kThetaWad)
     uint32 public maxWindowSeconds = 600; // PRD section 5.3
     uint256 public kWad = 0.40e18; // PRD section 5.1 risk load
     uint16 public minPremiumBps = 3; // PRD section 5.1 floor
@@ -142,9 +139,9 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         owner = _owner;
     }
 
-    /// @notice PRD §6.2. The CREATE2 salt is mined so the low 14 bits of this address equal
-    ///         `AFTER_INITIALIZE | BEFORE_SWAP | AFTER_SWAP | BEFORE_SWAP_RETURNS_DELTA |
-    ///          AFTER_SWAP_RETURNS_DELTA` = 0x10CC.
+    /// @notice PRD section 6.2. The CREATE2 salt is mined so the low 14 bits of this address are
+    ///         AFTER_INITIALIZE | BEFORE_SWAP | AFTER_SWAP | BEFORE_SWAP_RETURNS_DELTA |
+    ///         AFTER_SWAP_RETURNS_DELTA = 0x10CC.
     function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
         return Hooks.Permissions({
             beforeInitialize: false,
@@ -189,9 +186,9 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         PoolId id = key.toId();
         (uint160 spot, int24 tick,, uint24 lpFee) = poolManager.getSlot0(id);
 
-        // The oracle is maintained for every swap, protected or not. This is the only write
-        // point the §6.2 bitmap allows, so skipping it on unprotected flow would starve the
-        // buffer exactly when the pool is busiest.
+        // The oracle is maintained for EVERY swap, protected or not. This is the only write point
+        // the section 6.2 bitmap allows, so skipping it on unprotected flow would starve the
+        // buffer exactly when the pool is busiest. Measured cost: ~8k on an ordinary swap.
         _oracle[id].write(tick, uint32(block.timestamp));
 
         _clearTransient();
@@ -214,23 +211,21 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         if (relayHash == bytes32(0)) return (IHooks.afterSwap.selector, int128(0));
 
         uint256 lockedOut = _tload(T_LOCKED_OUT);
-        _clearTransient();
-
         int128 realisedSigned = params.zeroForOne ? delta.amount1() : delta.amount0();
-        return (
-            IHooks.afterSwap.selector,
-            _trueUp(
-                relayHash,
-                params.zeroForOne ? key.currency1 : key.currency0,
-                lockedOut,
-                realisedSigned > 0 ? uint256(uint128(realisedSigned)) : 0
-            )
+        int128 hookDelta = _trueUp(
+            relayHash,
+            params.zeroForOne ? key.currency1 : key.currency0,
+            lockedOut,
+            realisedSigned > 0 ? uint256(uint128(realisedSigned)) : 0
         );
+        _clearTransient();
+        return (IHooks.afterSwap.selector, hookDelta);
     }
 
-    /// @dev PRD §4.4 Path A. Symmetric and capped at `bandBps`: the reserve pays a shortfall and
-    ///      captures a surplus, both bounded. Anything beyond the band accrues to the user — an
-    ///      asymmetric version of this is the free short-dated option §4.6 exists to prevent.
+    /// @dev PRD section 4.4 Path A. Symmetric and capped at `bandBps`: the reserve pays a
+    ///      shortfall and captures a surplus, both bounded. Anything beyond the band accrues to
+    ///      the user rather than being swallowed. An asymmetric version of this is exactly the
+    ///      free short-dated option section 4.6 exists to prevent.
     function _trueUp(bytes32 relayHash, Currency outC, uint256 lockedOut, uint256 realisedOut)
         internal
         returns (int128 hookDelta)
@@ -238,29 +233,26 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         uint256 band = (lockedOut * arrivals[relayHash].bandBps) / BPS;
 
         if (realisedOut < lockedOut) {
-            // Reserve pays the shortfall, capped at the band. Beyond the band the excess is the
-            // user's loss, not swallowed — PRD §4.4.
             uint256 shortfall = lockedOut - realisedOut;
             bool capped = shortfall > band;
             if (capped) shortfall = band;
 
-            uint256 avail = reserve.inventory(outC);
+            uint256 avail = _tload(T_AVAILABLE);
             if (shortfall > avail) shortfall = avail; // cannot pay what is not held
 
             if (shortfall > 0) {
-                poolManager.sync(outC);
-                reserve.push(outC, address(poolManager), shortfall, relayHash);
-                poolManager.settle();
+                // Burning the reserve's claims credits this hook inside the manager's own
+                // accounting. No ERC20 transfer, no second sync/settle pair.
+                poolManager.burn(address(reserve), outC.toId(), shortfall);
                 hookDelta = -(shortfall.toInt128());
             }
             emit TrueUp(relayHash, int256(shortfall), lockedOut, realisedOut, capped);
         } else if (realisedOut > lockedOut) {
-            // Symmetric capture — PRD §4.6. Without this the lock is a free short-dated option.
             uint256 surplus = realisedOut - lockedOut;
             bool capped = surplus > band;
             if (capped) surplus = band;
             if (surplus > 0) {
-                poolManager.take(outC, address(reserve), surplus);
+                poolManager.mint(address(reserve), outC.toId(), surplus);
                 hookDelta = surplus.toInt128();
             }
             emit TrueUp(relayHash, -int256(surplus), lockedOut, realisedOut, capped);
@@ -281,9 +273,9 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         returns (bytes32)
     {
         if (hookData.length < 32) return bytes32(0);
-        // PRD §6.4: the payout follows the handler's decoded Across recipient, so only a
+        // PRD section 6.4: the payout follows the handler's decoded Across recipient, so only a
         // handler this hook trusts may claim an arrival. Anyone else calling `swap` with a
-        // borrowed relayHash gets an ordinary swap.
+        // borrowed relay hash gets an ordinary swap and none of the reserve's money.
         if (!isTrustedHandler[sender]) return bytes32(0);
         if (params.amountSpecified >= 0) return bytes32(0); // exactInput only, PRD section 6.6
 
@@ -292,7 +284,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         if (a.status != Status.Registered) return bytes32(0);
         if (PoolId.unwrap(a.poolId) != PoolId.unwrap(id)) return bytes32(0);
         if (a.zeroForOne != params.zeroForOne) return bytes32(0);
-        if (block.timestamp > a.landBy) return bytes32(0); // late fill => ordinary swap, PRD section 7.7
+        if (block.timestamp > a.landBy) return bytes32(0); // late fill is ordinary flow (7.7)
         return relayHash;
     }
 
@@ -306,87 +298,85 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         uint24 lpFee
     ) internal returns (bytes4, BeforeSwapDelta, uint24) {
         Arrival storage a = arrivals[relayHash];
+        Currency outC = params.zeroForOne ? key.currency1 : key.currency0;
 
         if (emergencyDisabled) {
-            _finalise(relayHash, a, Path.Decline, DeclineReason.HookDisabled, a.lockedSqrtPriceX96, spot, spot);
+            _finalise(relayHash, a, outC, Path.Decline, DeclineReason.HookDisabled, a.lockedSqrtPriceX96, spot, spot);
             return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
         }
 
         (uint160 fair,, bool fresh) = _oracle[id].consultSqrtPrice(tick, uint32(block.timestamp));
         if (!fresh) {
-            _finalise(relayHash, a, Path.Decline, DeclineReason.StaleOracle, a.lockedSqrtPriceX96, spot, spot);
+            _finalise(relayHash, a, outC, Path.Decline, DeclineReason.StaleOracle, a.lockedSqrtPriceX96, spot, spot);
             return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
         }
 
         uint256 amountIn = uint256(-params.amountSpecified);
         uint256 lockedOut = _lockedOut(amountIn, a.lockedSqrtPriceX96, a.zeroForOne, lpFee);
 
-        (Path path, DeclineReason reason) = _resolve(a, key, spot, fair, amountIn, lockedOut);
+        (Path path, DeclineReason reason, uint256 available) = _resolve(a, outC, spot, fair, amountIn, lockedOut);
 
-        _finalise(relayHash, a, path, reason, a.lockedSqrtPriceX96, fair, spot);
+        _finalise(relayHash, a, outC, path, reason, a.lockedSqrtPriceX96, fair, spot);
 
         if (path == Path.Intercept) {
-            return (
-                IHooks.beforeSwap.selector,
-                _intercept(relayHash, key, params, amountIn, lockedOut),
-                0
-            );
+            return (IHooks.beforeSwap.selector, _intercept(relayHash, key, params, amountIn, lockedOut), 0);
         }
 
         if (path == Path.PassThrough) {
             _tstore(T_RELAY_HASH, uint256(relayHash));
             _tstore(T_LOCKED_OUT, lockedOut);
+            _tstore(T_AVAILABLE, available);
         }
 
         return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
     }
 
-    /// @notice PRD §4.4 evaluation order: C (cannot fill) → C (absurd lock) → A (inside θ) → B.
+    /// @notice PRD section 4.4 evaluation order: C (cannot fill) -> C (absurd lock) -> A -> B.
     /// @dev The first decline test is applied at the requirement of the path being considered:
     ///      Path A needs the band covered, Path B needs the whole fill covered. Testing B's
-    ///      requirement before A would decline clean-pool arrivals the reserve could easily
-    ///      have trued up. See DECISIONS.md D-012.
+    ///      requirement before A would decline clean-pool arrivals the reserve could easily have
+    ///      trued up. See DECISIONS.md D-012.
     function _resolve(
         Arrival storage a,
-        PoolKey calldata key,
+        Currency outC,
         uint160 spot,
         uint160 fair,
         uint256 amountIn,
         uint256 lockedOut
-    ) internal view returns (Path, DeclineReason) {
-        Currency outC = a.zeroForOne ? key.currency1 : key.currency0;
-        Currency inC = a.zeroForOne ? key.currency0 : key.currency1;
-
+    ) internal view returns (Path, DeclineReason, uint256) {
         // The arrival is only provisioned up to its registered notional.
-        if (amountIn > a.notional) return (Path.Decline, DeclineReason.InsufficientReserve);
+        if (amountIn > a.notional) return (Path.Decline, DeclineReason.InsufficientReserve, 0);
 
         uint256 available = _availableFor(outC, a.exposure);
         uint256 band = (lockedOut * a.bandBps) / BPS;
 
-        // C1 — the reserve cannot even honour a Path A true-up.
-        if (available < band) return (Path.Decline, DeclineReason.InsufficientReserve);
+        // C1 - the reserve cannot even honour a Path A true-up.
+        if (available < band) return (Path.Decline, DeclineReason.InsufficientReserve, available);
 
-        // C2 — the lock has become absurd. Circuit breaker, not a favourable-move opt-out.
+        // C2 - the lock has become absurd. A circuit breaker, not a favourable-move opt-out.
         int256 favourable = PriceMath.favourableBps(spot, a.lockedSqrtPriceX96, a.zeroForOne);
         if (favourable > int256(DECLINE_TOLERANCE_MULTIPLE * uint256(a.bandBps))) {
-            return (Path.Decline, DeclineReason.FavourablePriceMove);
+            return (Path.Decline, DeclineReason.FavourablePriceMove, available);
         }
 
-        // A — inside θ, measured against the FAIR price, never against the lock (PRD §13.6).
+        // A - inside theta, measured against the FAIR price, never against the lock (PRD 13.6).
         int256 adverse = PriceMath.adverseBps(spot, fair, a.zeroForOne);
-        if (adverse <= int256(uint256(a.thetaBps))) return (Path.PassThrough, DeclineReason.None);
+        if (adverse <= int256(uint256(a.thetaBps))) return (Path.PassThrough, DeclineReason.None, available);
 
-        // B — interception, but only if it can be funded without breaking solvency for the
-        // other active arrivals, and only if the manager holds the input to hand over.
-        if (lockedOut > available) return (Path.Decline, DeclineReason.InsufficientReserve);
-        if (inC.balanceOf(address(poolManager)) < amountIn) {
-            return (Path.Decline, DeclineReason.InsufficientReserve);
-        }
-        return (Path.Intercept, DeclineReason.None);
+        // B - interception, but only if it can be funded without breaking solvency for the other
+        // active arrivals. Gating on `available` rather than raw inventory is what keeps the
+        // section 5.5 invariant true across an interception, which drains far more than one band.
+        if (lockedOut > available) return (Path.Decline, DeclineReason.InsufficientReserve, available);
+        return (Path.Intercept, DeclineReason.None, available);
     }
 
-    /// @dev PRD §4.4 Path B. NoOp custom-curve pattern: the returned specified delta cancels the
-    ///      swap amount exactly, so `PoolManager` performs no swap at all.
+    /// @dev PRD section 4.4 Path B. NoOp custom-curve pattern: the returned specified delta
+    ///      cancels the swap amount exactly, so `PoolManager` performs no swap at all.
+    ///
+    ///      Both legs move as ERC-6909 claims. That removes the one failure mode a
+    ///      transfer-based interception has - needing the manager to hold enough of the input
+    ///      token at the instant of the fill - and keeps the whole interception inside one
+    ///      unlock cycle with nothing left unsettled (PRD section 6.6).
     function _intercept(
         bytes32 relayHash,
         PoolKey calldata key,
@@ -397,24 +387,24 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         Currency inC = params.zeroForOne ? key.currency0 : key.currency1;
         Currency outC = params.zeroForOne ? key.currency1 : key.currency0;
 
-        // Pay the output first: this credits the manager before we draw the input out of it,
-        // so the manager's balance never dips below what an intervening transfer would need.
-        poolManager.sync(outC);
-        reserve.push(outC, address(poolManager), amountOut, relayHash);
-        poolManager.settle();
-
-        // Take the input into the reserve. Two-sided inventory, PRD §6.1.
-        poolManager.take(inC, address(reserve), amountIn);
+        // The hook owes the output: burn it out of the reserve's claims.
+        poolManager.burn(address(reserve), outC.toId(), amountOut);
+        // The hook is owed the input: mint it into the reserve's claims. Two-sided inventory.
+        poolManager.mint(address(reserve), inC.toId(), amountIn);
 
         emit Intercepted(relayHash, amountIn, amountOut);
 
-        // specified = +amountIn (hook is owed the input), unspecified = −amountOut (hook owes it)
+        // specified = +amountIn (hook is owed the input), unspecified = -amountOut (hook owes it)
         return toBeforeSwapDelta(int128(int256(amountIn)), -int128(int256(amountOut)));
     }
 
+    /// @dev Every landing ends here, so this is deliberately the cheapest thing that can still
+    ///      tell the whole story: one status write, one exposure release, one log line. The bond
+    ///      refund is NOT credited here - see `claimBond`.
     function _finalise(
         bytes32 relayHash,
         Arrival storage a,
+        Currency outC,
         Path path,
         DeclineReason reason,
         uint160 locked,
@@ -422,16 +412,11 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         uint160 spot
     ) internal {
         a.status = Status.Landed;
-        Currency outC = _outCurrency(a);
         uint256 exposure = a.exposure;
         uint256 committed = committedExposure[outC];
         committedExposure[outC] = committed > exposure ? committed - exposure : 0;
 
-        uint96 bond = a.bond;
-        if (bond > 0) bondCredits[a.registrant] += bond;
-
         emit PathSelected(relayHash, path, reason, locked, fair, spot, PriceMath.deviationBps(spot, fair));
-        if (bond > 0) emit BondCredited(a.registrant, bond);
     }
 
     // =======================================================================================
@@ -439,8 +424,9 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     // =======================================================================================
 
     /// @notice Register an arrival during bridge flight. Permissionless.
-    /// @dev PRD §6.4 / §13.4: `msg.sender` posts the bond and premium and is the ONLY thing
-    ///      they control — the payout at landing follows the handler's decoded Across recipient.
+    /// @dev PRD sections 6.4 / 13.4: `msg.sender` posts the bond and premium, and that is the
+    ///      ONLY thing they control. The payout at landing follows the handler's decoded Across
+    ///      recipient, so there is no registrant-supplied address to redirect.
     function register(bytes32 relayHash, RegisterParams calldata p)
         public
         payable
@@ -457,7 +443,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
             revert UnknownPool();
         }
 
-        // rate limit — PRD §7 attack 4 burst case
+        // rate limit - PRD section 7 attack 4, burst case
         bytes32 rlKey = keccak256(abi.encodePacked(msg.sender, block.number));
         if (++_regsInBlock[rlKey] > MAX_REGISTRATIONS_PER_BLOCK) revert RegistrationRateLimited();
 
@@ -496,13 +482,9 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         premiumCharged = q.premium;
     }
 
-    function _emitRegistered(
-        bytes32 relayHash,
-        PoolId id,
-        RegisterParams calldata p,
-        Quote memory q,
-        uint96 bondPosted
-    ) internal {
+    function _emitRegistered(bytes32 relayHash, PoolId id, RegisterParams calldata p, Quote memory q, uint96 bondPosted)
+        internal
+    {
         emit ArrivalRegistered(
             relayHash,
             id,
@@ -519,14 +501,10 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         );
     }
 
-    /// @notice PRD §13.4 relayer-facing alias. Identical semantics — registration was already
-    ///         permissionless, and the registrant supplies no recipient, so there is nothing
-    ///         extra to authorise. Named so the integration path reads clearly.
-    function registerFor(bytes32 relayHash, RegisterParams calldata p)
-        external
-        payable
-        returns (uint128, uint96)
-    {
+    /// @notice PRD section 13.4 relayer-facing alias. Identical semantics - registration was
+    ///         already permissionless, and the registrant supplies no recipient, so there is
+    ///         nothing extra to authorise. Named so the integration path reads clearly.
+    function registerFor(bytes32 relayHash, RegisterParams calldata p) external payable returns (uint128, uint96) {
         return register(relayHash, p);
     }
 
@@ -540,8 +518,8 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         (uint160 twap,, bool fresh) = _oracle[id].consultSqrtPrice(tick, uint32(block.timestamp));
         if (!fresh) revert StaleOracle();
 
-        // PRD §6.5 — the snapshot takes whichever of spot and TWAP₆₀ is better for the user, so
-        // a pre-registration push makes the lock BETTER for them. Self-defeating manipulation.
+        // PRD section 6.5 - the snapshot takes whichever of spot and TWAP60 is better for the
+        // user, so a pre-registration push makes the lock BETTER for them. Self-defeating.
         (q.locked, q.fromTwap) = PriceMath.favourableSnapshot(spot, twap, p.zeroForOne);
 
         q.band = poolBandBps[id];
@@ -578,7 +556,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         emit PremiumAccrued(id, toReserve, toLps);
     }
 
-    /// @notice Expire an arrival that never landed. Permissionless. PRD §5.2.
+    /// @notice Expire an arrival that never landed. Permissionless. PRD section 5.2.
     function expire(bytes32 relayHash) external {
         Arrival storage a = arrivals[relayHash];
         if (a.status != Status.Registered) revert IllegalStatusTransition(a.status, Status.Expired);
@@ -590,27 +568,35 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         committedExposure[outC] = committed > a.exposure ? committed - a.exposure : 0;
 
         uint96 bond = a.bond;
+        a.bond = 0;
         if (bond > 0) reserve.receiveBond{value: bond}();
         emit ArrivalExpired(relayHash, bond);
     }
 
-    /// @notice Pull a refunded bond. PRD §5.2 — refunded in full on a successful land.
-    function claimBond() external returns (uint256 amount) {
-        amount = bondCredits[msg.sender];
-        bondCredits[msg.sender] = 0;
-        if (amount > 0) {
-            (bool ok,) = msg.sender.call{value: amount}("");
-            if (!ok) revert TransferFailed();
-        }
+    /// @notice Pull a refunded bond after a successful land. PRD section 5.2.
+    /// @dev Deliberately NOT credited during the landing. Writing a fresh non-zero storage slot
+    ///      inside `beforeSwap` costs 22 100 gas - more than a third of the entire Path A budget -
+    ///      and it buys nothing, because the bond is already recoverable from the arrival record.
+    ///      Zeroing `bond` here is both the refund and the replay guard.
+    function claimBond(bytes32 relayHash) external returns (uint256 amount) {
+        Arrival storage a = arrivals[relayHash];
+        if (a.status != Status.Landed) revert IllegalStatusTransition(a.status, Status.Landed);
+        if (msg.sender != a.registrant) revert NotOwner();
+        amount = a.bond;
+        if (amount == 0) return 0;
+        a.bond = 0;
+        emit BondCredited(a.registrant, amount);
+        (bool ok,) = msg.sender.call{value: amount}("");
+        if (!ok) revert TransferFailed();
     }
 
     // =======================================================================================
-    // LP donation (PRD §5.1 — 70% of premium)
+    // LP donation (PRD section 5.1 - 70% of premium)
     // =======================================================================================
 
     /// @notice Donate accrued premium to the pool's LPs. Permissionless.
     /// @dev Deliberately not in the landing hot path: `donate` needs its own delta settlement and
-    ///      Path A has a 60k gas budget (PRD §9). Accrue at registration, flush out of band.
+    ///      Path A has a 60k budget (PRD section 9). Accrue at registration, flush out of band.
     function flushDonations(PoolKey calldata key) external returns (uint256 amount0, uint256 amount1) {
         PoolId id = key.toId();
         if (poolManager.getLiquidity(id) == 0) return (0, 0);
@@ -644,31 +630,29 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     // views
     // =======================================================================================
 
-    /// @notice PRD §4.4 — the path a landing would take, callable by the handler before it commits.
-    function selectPath(
-        bytes32 relayHash,
-        uint160 spotSqrtPriceX96,
-        uint160 fairSqrtPriceX96,
-        uint128 /* reserveBalanceOut */
-    ) public view returns (Path) {
+    /// @notice PRD section 4.4 - the path a landing would take, callable by the handler before
+    ///         it commits.
+    function selectPath(bytes32 relayHash, uint160 spotSqrtPriceX96, uint160 fairSqrtPriceX96, uint128)
+        public
+        view
+        returns (Path)
+    {
         Arrival storage a = arrivals[relayHash];
         if (a.status != Status.Registered) return Path.Decline;
         if (emergencyDisabled) return Path.Decline;
-        PoolKey memory key = poolKeys[a.poolId];
         (,,, uint24 lpFee) = poolManager.getSlot0(a.poolId);
         uint256 lockedOut = _lockedOut(a.notional, a.lockedSqrtPriceX96, a.zeroForOne, lpFee);
-        (Path p,) = _resolveView(a, key, spotSqrtPriceX96, fairSqrtPriceX96, a.notional, lockedOut);
+        (Path p,,) = _resolve(a, _outCurrency(a), spotSqrtPriceX96, fairSqrtPriceX96, a.notional, lockedOut);
         return p;
     }
 
-    /// @notice Full path decision including the reason. Used by the frontend's dry-run and tests.
+    /// @notice Full path decision including the reason. Powers the frontend dry-run.
     function selectPathDetailed(bytes32 relayHash, uint256 amountIn)
         external
         view
         returns (Path path, DeclineReason reason, uint160 spot, uint160 fair, int256 deviationBps, uint256 lockedOut)
     {
         Arrival storage a = arrivals[relayHash];
-        PoolKey memory key = poolKeys[a.poolId];
         int24 tick;
         uint24 lpFee;
         (spot, tick,, lpFee) = poolManager.getSlot0(a.poolId);
@@ -676,10 +660,12 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         (fair,, fresh) = _oracle[a.poolId].consultSqrtPrice(tick, uint32(block.timestamp));
         deviationBps = PriceMath.deviationBps(spot, fair);
         lockedOut = _lockedOut(amountIn, a.lockedSqrtPriceX96, a.zeroForOne, lpFee);
-        if (a.status != Status.Registered) return (Path.Decline, DeclineReason.None, spot, fair, deviationBps, lockedOut);
+        if (a.status != Status.Registered) {
+            return (Path.Decline, DeclineReason.None, spot, fair, deviationBps, lockedOut);
+        }
         if (emergencyDisabled) return (Path.Decline, DeclineReason.HookDisabled, spot, fair, deviationBps, lockedOut);
         if (!fresh) return (Path.Decline, DeclineReason.StaleOracle, spot, fair, deviationBps, lockedOut);
-        (path, reason) = _resolveView(a, key, spot, fair, amountIn, lockedOut);
+        (path, reason,) = _resolve(a, _outCurrency(a), spot, fair, amountIn, lockedOut);
     }
 
     function getArrival(bytes32 relayHash) external view returns (Arrival memory) {
@@ -690,7 +676,15 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     function poolState(PoolId id)
         external
         view
-        returns (uint160 spotSqrtPriceX96, uint160 twapSqrtPriceX96, uint32 twapWindow, bool fresh, uint256 sigmaWad, uint16 bandBps, uint16 thetaBps)
+        returns (
+            uint160 spotSqrtPriceX96,
+            uint160 twapSqrtPriceX96,
+            uint32 twapWindow,
+            bool fresh,
+            uint256 sigmaWad,
+            uint16 bandBps,
+            uint16 thetaBps
+        )
     {
         int24 tick;
         (spotSqrtPriceX96, tick,,) = poolManager.getSlot0(id);
@@ -700,7 +694,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         thetaBps = PremiumMath.clampTheta(interceptThresholdBps, bandBps, MIN_THETA_BPS);
     }
 
-    /// @notice Solvency panel source: committed exposure vs live inventory, PRD §5.5.
+    /// @notice Solvency panel source: committed exposure vs live inventory (PRD section 5.5).
     function solvency(Currency currency) external view returns (uint256 committed, uint256 held) {
         committed = committedExposure[currency];
         held = address(reserve) == address(0) ? 0 : reserve.inventory(currency);
@@ -708,6 +702,12 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
 
     function oracleCardinality(PoolId id) external view returns (uint16 index, uint16 cardinality) {
         return (_oracle[id].index, _oracle[id].cardinality);
+    }
+
+    /// @notice Prime ring-buffer slots so later observation writes are cheap. Permissionless.
+    /// @dev Called in batches by the deploy script. See `VolEMA.grow`.
+    function growBuffer(PoolId id, uint16 from, uint16 to) external returns (uint16 primed) {
+        return _oracle[id].grow(from, to);
     }
 
     // =======================================================================================
@@ -728,7 +728,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         isTrustedHandler[handler] = trusted;
     }
 
-    /// @notice PRD §7 attack 9 — forces every path to plain v4 behaviour.
+    /// @notice PRD section 7 attack 9 - forces every path to plain v4 behaviour.
     function emergencyDisable() external onlyOwner {
         emergencyDisabled = true;
         emit EmergencyDisabledSet(true);
@@ -743,8 +743,8 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
         poolBandBps[id] = bps;
     }
 
-    /// @notice PRD §13.7 — per-pool K_THETA so fee tier can calibrate the noise floor without a
-    ///         migration. Stored now, calibrated post-hackathon.
+    /// @notice PRD section 13.7 - per-pool K_THETA so fee tier can calibrate the noise floor
+    ///         without a migration. Stored now, calibrated post-hackathon.
     function setKTheta(PoolId id, uint16 bps) external onlyOwner {
         kThetaBps[id] = bps;
     }
@@ -777,7 +777,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
 
     /// @dev The locked quote is NET OF THE POOL'S LP FEE. A pure price conversion would make the
     ///      reserve pay the fee on every clean-pool arrival, so expected reserve P&L would be
-    ///      structurally negative rather than the ~zero PRD §4.6 claims. See DECISIONS.md D-009.
+    ///      structurally negative rather than the ~zero PRD section 4.6 claims. DECISIONS.md D-009.
     function _lockedOut(uint256 amountIn, uint160 lockedSqrtPriceX96, bool zeroForOne, uint24 lpFee)
         internal
         pure
@@ -788,38 +788,16 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     }
 
     /// @dev Inventory available to THIS arrival, after honouring every other active arrival's
-    ///      committed band. Gating Path B on this is what keeps the §5.5 invariant true across
-    ///      an interception, which drains far more than one band.
+    ///      committed band.
+    ///
+    ///      Read straight from the manager's ERC-6909 ledger rather than through
+    ///      `reserve.inventory()`. It is the same number, one cold account access cheaper, and
+    ///      the hot path is where that matters.
     function _availableFor(Currency outC, uint256 ownExposure) internal view returns (uint256) {
-        uint256 held = reserve.inventory(outC);
+        uint256 held = poolManager.balanceOf(address(reserve), outC.toId());
         uint256 othersCommitted = committedExposure[outC];
         othersCommitted = othersCommitted > ownExposure ? othersCommitted - ownExposure : 0;
         return held > othersCommitted ? held - othersCommitted : 0;
-    }
-
-    function _resolveView(
-        Arrival storage a,
-        PoolKey memory key,
-        uint160 spot,
-        uint160 fair,
-        uint256 amountIn,
-        uint256 lockedOut
-    ) internal view returns (Path, DeclineReason) {
-        Currency outC = a.zeroForOne ? key.currency1 : key.currency0;
-        Currency inC = a.zeroForOne ? key.currency0 : key.currency1;
-        if (amountIn > a.notional) return (Path.Decline, DeclineReason.InsufficientReserve);
-        uint256 available = _availableFor(outC, a.exposure);
-        uint256 band = (lockedOut * a.bandBps) / BPS;
-        if (available < band) return (Path.Decline, DeclineReason.InsufficientReserve);
-        int256 favourable = PriceMath.favourableBps(spot, a.lockedSqrtPriceX96, a.zeroForOne);
-        if (favourable > int256(DECLINE_TOLERANCE_MULTIPLE * uint256(a.bandBps))) {
-            return (Path.Decline, DeclineReason.FavourablePriceMove);
-        }
-        int256 adverse = PriceMath.adverseBps(spot, fair, a.zeroForOne);
-        if (adverse <= int256(uint256(a.thetaBps))) return (Path.PassThrough, DeclineReason.None);
-        if (lockedOut > available) return (Path.Decline, DeclineReason.InsufficientReserve);
-        if (inC.balanceOf(address(poolManager)) < amountIn) return (Path.Decline, DeclineReason.InsufficientReserve);
-        return (Path.Intercept, DeclineReason.None);
     }
 
     function _outCurrency(Arrival storage a) internal view returns (Currency) {
@@ -848,6 +826,7 @@ contract LandfallHook is BaseHook, IUnlockCallback, ILandfallEvents, ILandfallEr
     function _clearTransient() private {
         _tstore(T_RELAY_HASH, 0);
         _tstore(T_LOCKED_OUT, 0);
+        _tstore(T_AVAILABLE, 0);
     }
 
     receive() external payable {}

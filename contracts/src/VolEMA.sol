@@ -61,6 +61,26 @@ library VolEMA {
 
     error NoObservations();
 
+    /// @notice Pay the zero-to-nonzero SSTORE cost for slots [from, to) up front.
+    /// @dev The same trick as Uniswap v3's `increaseObservationCardinalityNext`. Without it the
+    ///      first write into each of the 256 slots costs 22 100 gas instead of 5 000, so the
+    ///      first 256 swaps in a pool each carry a 17 100 gas surcharge - and one of them is
+    ///      whichever landing happens to be on screen during a demo. Priming at deploy makes the
+    ///      per-swap oracle cost flat and predictable.
+    ///
+    ///      Safe by construction: `consult` only ever reads slots below `cardinality`, and
+    ///      `cardinality` only advances through real writes. A primed slot is invisible until it
+    ///      is genuinely written, at which point the whole slot is overwritten.
+    function grow(State storage self, uint16 from, uint16 to) internal returns (uint16 primed) {
+        if (to > CARDINALITY) to = CARDINALITY;
+        for (uint16 i = from; i < to; ++i) {
+            if (self.observations[i].blockTimestamp == 0 && !self.observations[i].initialized) {
+                self.observations[i].blockTimestamp = 1;
+                unchecked { ++primed; }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------------
     // writes
     // ---------------------------------------------------------------------------------------
