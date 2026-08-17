@@ -298,12 +298,16 @@ abstract contract LandfallTestBase is Test {
 
     // ---- registration ----------------------------------------------------------------------
 
+    /// @dev Derived from `clock`, never from `block.timestamp`. Under via_ir the Yul optimizer
+    ///      treats TIMESTAMP as loop-invariant, so an inlined `block.timestamp + n` inside a
+    ///      `for` loop silently reuses the first iteration's value and every later arrival is
+    ///      registered with a `landBy` already in the past.
     function defaultParams(uint128 notional, uint32 flightSeconds) internal view returns (RegisterParams memory) {
         return RegisterParams({
             key: protectedKey,
             zeroForOne: true,
             notional: notional,
-            landBy: uint32(block.timestamp + flightSeconds)
+            landBy: uint32(clock + flightSeconds)
         });
     }
 
