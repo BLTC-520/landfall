@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  contracts:
+    name: forge test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Build
+        run: forge build --sizes
+      - name: Test
+        run: forge test -vv
+      - name: Comparative artefact
+        run: forge test --match-test test_Comparative -vv
+      - name: Gas budget
+        run: forge test --match-test test_gas_ -vv
+
+  invariant:
+    name: invariant gate (10k runs)
+    runs-on: ubuntu-latest
+    # The PRD section 8.4 hard gate. Slow, so it does not block ordinary PR feedback.
+    if: github.event_name == 'push'
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - run: FOUNDRY_PROFILE=deep forge test --match-path 'test/invariant/*' -vv
+
+  fork:
+    name: live fork (opt-in)
+    runs-on: ubuntu-latest
+    # Skips cleanly, and reports SKIP rather than PASS, when no RPC secret is configured.
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - run: forge test --match-path 'test/fork/*' -vv
+        env:
+          SEPOLIA_RPC_URL: ${{ secrets.SEPOLIA_RPC_URL }}
+
+  frontend:
+    name: frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build

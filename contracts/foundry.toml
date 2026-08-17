@@ -11,10 +11,19 @@ optimizer_runs = 44444444
 via_ir = true
 bytecode_hash = "none"
 ffi = false
+offline = true
+# Library test suites pin older solc versions and are not part of this project's graph.
+skip = ["lib/**/test/**", "lib/**/script/**"]
 gas_limit = "3000000000"
-fs_permissions = [{ access = "read-write", path = "./reports" }, { access = "read-write", path = "./.forge-snapshots" }, { access = "read", path = "./out" }]
+fs_permissions = [
+    { access = "read-write", path = "./reports" },
+    { access = "read-write", path = "./.forge-snapshots" },
+    { access = "read-write", path = "./demo-state.json" },
+    { access = "read-write", path = "../frontend/public/deployments" },
+    { access = "read", path = "./out" },
+    { access = "read", path = "./broadcast" },
+]
 allow_internal_expect_revert = true
-no_match_path = "test/fork/**"
 
 [profile.default.fuzz]
 runs = 256
@@ -35,10 +44,6 @@ fail_on_revert = false
 
 [profile.deep.fuzz]
 runs = 10000
-
-# Fork profile: requires SEPOLIA_RPC_URL / BASE_SEPOLIA_RPC_URL
-[profile.fork]
-no_match_path = ""
 
 [rpc_endpoints]
 sepolia = "${SEPOLIA_RPC_URL}"

@@ -280,6 +280,10 @@ abstract contract LandfallTestBase is Test {
         );
     }
 
+    function _settings() internal pure returns (PoolSwapTest.TestSettings memory) {
+        return PoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false});
+    }
+
     function swapUsdcForWeth(PoolKey memory key, uint256 usdcIn) internal returns (BalanceDelta) {
         return _plainSwap(key, true, usdcIn, 0);
     }

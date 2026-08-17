@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/ApproachPlate.tsx","./src/components/FlightTracker.tsx","./src/components/MechanismInspector.tsx","./src/components/Race.tsx","./src/components/ReserveReceipts.tsx","./src/hooks/useRun.ts","./src/lib/chain.ts","./src/lib/format.ts","./src/state/demo.ts"],"checkPending":true,"version":"5.9.3"}

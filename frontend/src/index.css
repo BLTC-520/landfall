@@ -1,0 +1,84 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+  Frontend PRD 3.2 - nautical chart. Deliberately light-mode: DeFi demos are near-universally
+  dark with one acid accent, and a chart-paper palette is both distinctive and true to the
+  subject.
+
+  --signal-buoy appearing anywhere means adversarial activity. That exclusivity is the whole
+  reason a frontrun reads instantly, so it is used for nothing else - not for errors, not for
+  emphasis, not for the replay bar's text.
+*/
+:root {
+  --chart-shoal: #f2ecdc; /* page ground - chart paper */
+  --chart-water: #d8e6ee; /* panel fills, safe corridor */
+  --chart-ink: #13323f; /* primary type, contour lines */
+  --chart-depth: #3e7a8c; /* secondary type, axis labels, TWAP trace */
+  --signal-buoy: #c8462f; /* THE ATTACKER. Used nowhere else. */
+  --signal-clear: #2e7d5b; /* locked-price marker, INTERCEPT confirmation */
+}
+
+html {
+  background: var(--chart-shoal);
+  color: var(--chart-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+/* Numbers are the loudest thing on the page and must not jitter while streaming. */
+.tnum {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* Nautical charts label water features in italic serif. */
+.eyebrow {
+  font-family: 'Fraunces', Georgia, serif;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  text-transform: lowercase;
+  color: var(--chart-depth);
+}
+
+.rule {
+  border-top: 1px solid color-mix(in srgb, var(--chart-depth) 28%, transparent);
+}
+
+/* Visible keyboard focus on every interactive element (frontend PRD 10). */
+:focus-visible {
+  outline: 2px solid var(--chart-ink);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* The plate's marker is the only real motion on the page. */
+.marker-slide {
+  transition: transform 900ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.gate-flip {
+  transition:
+    background-color 260ms ease-out,
+    color 260ms ease-out,
+    border-color 260ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marker-slide,
+  .gate-flip {
+    transition: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

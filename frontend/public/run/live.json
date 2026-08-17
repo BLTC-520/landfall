@@ -1,0 +1,70 @@
+{
+  "label": "live",
+  "recordedAt": "2026-08-17T01:23:39.571Z",
+  "chainId": 31337,
+  "rpcUrl": "http://127.0.0.1:8545",
+  "deployment": {
+    "botControl": "0x59b670e9fA9D0A427751Af201D676719a970857b",
+    "botProtected": "0x4ed7c70F96B99c776995fB64377f0d4aB3B0e1C1",
+    "chainId": 31337,
+    "fee": 500,
+    "handler": "0x0B306BF915C4d645ff596e518fAf3F9669b97016",
+    "hook": "0x5B6eE60A8dd4311cc706319966eDd360899e10cc",
+    "plainPoolId": "0x187d7d9150b5eaea269ebd544abf7784bb5a93e08a6879e76930832c7f12ae54",
+    "poolId": "0xc3f30d252605f67a0bc8200b29f1ba869942cd493a89094b3bd7765a16d1860a",
+    "poolManager": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "reserve": "0x0DCd1Bf9A1b36cE34237eEaFef220932846BCD82",
+    "spokePool": "0x959922bE3CAee4b8Cd9a407cc3ac1C251C2007B1",
+    "swapRouter": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    "tickSpacing": 10,
+    "token0": "0x29E491688d4EDCB6c7da97f319744C33C71D87e3",
+    "token0Decimals": 6,
+    "token0Symbol": "USDC",
+    "token1": "0xA7Ab83E649cbFe44b690669EeE90c93367c927b5",
+    "token1Decimals": 18,
+    "token1Symbol": "WETH"
+  },
+  "relayHash": "0x93c52494605a5cc10faab389b3ecf6092262d8bc52aecdfe956cdf77b4805f0b",
+  "steps": [
+    {
+      "id": "deposit",
+      "label": "origin deposit",
+      "hash": "0x35d128e56d69b51b68af1944cce85a052b0b83068cc798bbbc93da572305b029"
+    },
+    {
+      "id": "register",
+      "label": "register()",
+      "hash": "0x6e5dd88d1a9380421b4ae86307f057e6f4fd549fe13047ffd6c00c2f453a0bc4"
+    },
+    {
+      "id": "frontrunControl",
+      "label": "frontrun · unprotected",
+      "hash": "0xecadd236bf606440a6325ed4a7a06d041892c5c70a81277e336f55216c2c6ab6"
+    },
+    {
+      "id": "frontrunProtected",
+      "label": "frontrun · Landfall",
+      "hash": "0xe2fa5ef8a243ee93c56df6adf6f978363bcb195216409a9288fbdd5f408f8fbe"
+    },
+    {
+      "id": "landControl",
+      "label": "landing · unprotected",
+      "hash": "0x4862ade23491b59e05189ae833832433d08775b6bcc84cc74ed8cac71123eb25"
+    },
+    {
+      "id": "landProtected",
+      "label": "landing · Landfall",
+      "hash": "0xc8ac08d4ab44251d57ba813ac4a1931b4648d5cd7a7baaa228cbd377397e4a93"
+    },
+    {
+      "id": "backrunControl",
+      "label": "backrun · unprotected",
+      "hash": "0x7d3ef57d5e4fd609f608de48e2cd843690b2bbb2e77b07ca8177febc4fb62d0a"
+    },
+    {
+      "id": "backrunProtected",
+      "label": "backrun · Landfall",
+      "hash": "0x2051cc2c41648bfd9634861d86f0da6974edc3eb603794462b591d2b1c721aef"
+    }
+  ]
+}
