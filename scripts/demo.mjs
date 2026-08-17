@@ -24,7 +24,10 @@ const FRONTEND = resolve(ROOT, 'frontend')
 
 const RPC = process.env.DEMO_RPC ?? 'http://127.0.0.1:8545'
 const PORT = Number(new URL(RPC).port || 8545)
-// Anvil's first default account. Local chain only; never used anywhere a real key would be.
+// PUBLIC, WELL-KNOWN ANVIL TEST KEY. This is account #0 of Foundry's default mnemonic
+// ("test test test ... junk"); the same literal appears in forge-std's own test suite. It exists
+// only so `npm run demo` works with zero setup on a throwaway local chain. It holds nothing on
+// any real network, and NOTHING in this repository ever needs a funded key.
 const PK = process.env.PRIVATE_KEY ?? '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80'
 const RECIPIENT = process.env.RECIPIENT ?? '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
 const SERVE = !process.argv.includes('--no-serve')
