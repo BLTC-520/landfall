@@ -4,6 +4,7 @@ import { useState } from 'react'
 const LINKS = [
   { to: '/', label: '從頭講起', end: true },
   { to: '/flow', label: '流程' },
+  { to: '/fire', label: '上鏈' },
   { to: '/math', label: '數學' },
   { to: '/code', label: '程式' },
   { to: '/next', label: '還差什麼' },
@@ -13,13 +14,13 @@ export function Shell() {
   const [open, setOpen] = useState(false)
 
   return (
-    <div className="min-h-[100dvh] bg-paper text-ink">
+    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-paper text-ink">
       <header className="sticky top-0 z-30 border-b hairline bg-paper/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-page items-center justify-between gap-6 px-4">
+        <div className="mx-auto flex h-16 w-full max-w-page items-center justify-between gap-6 px-4">
           <NavLink to="/" className="font-cond text-[17px] font-bold tracking-[0.14em] uppercase">
             Landfall
           </NavLink>
-          <nav className="hidden items-center gap-7 md:flex" aria-label="章節">
+          <nav className="hidden items-center gap-5 lg:gap-7 md:flex" aria-label="章節">
             {LINKS.map((l) => (
               <NavLink
                 key={l.to}

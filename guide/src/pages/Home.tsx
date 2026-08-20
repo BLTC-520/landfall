@@ -153,7 +153,11 @@ export function HomePage() {
           ))}
         </ul>
         <p className="mt-10 text-[15px] text-depth">
-          下一頁用圖把飛行、選路、解鎖週期走一遍。數學和程式各佔一頁。
+          下一頁用圖把飛行、選路、解鎖週期走一遍。要自己發交易，看
+          <Link to="/fire" className="underline decoration-depth/40 underline-offset-4">
+            上鏈
+          </Link>
+          。數學和程式各佔一頁。
         </p>
       </section>
     </main>

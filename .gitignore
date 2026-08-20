@@ -5,3 +5,4 @@ node_modules/
 broadcast/
 .forge-snapshots/
 dist/
+.playwright-mcp/

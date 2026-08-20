@@ -36,27 +36,26 @@ export interface RunManifest {
  * was written seconds ago instead of days ago, so there is exactly one way a number can reach the
  * screen: it was decoded out of a log the chain still holds.
  */
+export interface DemoStatus {
+  ready: boolean
+  running: boolean
+  phase: string
+  message: string
+  steps: { id: string; label: string; hash: Hash }[]
+  relayHash: Hash | null
+  error: string | null
+  recordedAt: string | null
+  chainId: number
+  rpcUrl?: string
+  deployment: Deployment | null
+}
+
 export function useRun() {
   const [state, dispatch] = useReducer(reducer, initialState)
   const clientRef = useRef<PublicClient | null>(null)
+  const fireLock = useRef(false)
 
-  const load = useCallback(async (manifestUrl: string, isReplay: boolean, label?: string) => {
-    dispatch({ type: 'reset' })
-    dispatch({ type: 'error', error: null })
-    let manifest: RunManifest
-    try {
-      const res = await fetch(manifestUrl, { cache: 'no-store' })
-      if (!res.ok) throw new Error(`${res.status}`)
-      manifest = (await res.json()) as RunManifest
-    } catch {
-      dispatch({ type: 'chain', status: 'unavailable' })
-      dispatch({
-        type: 'error',
-        error: `No run manifest at ${manifestUrl}. Start a chain and run \`npm run demo\`.`,
-      })
-      return
-    }
-
+  const applyManifest = useCallback(async (manifest: RunManifest, isReplay: boolean, label?: string) => {
     dispatch({ type: 'deployment', deployment: manifest.deployment })
     dispatch({
       type: 'replay',
@@ -78,8 +77,103 @@ export function useRun() {
       return
     }
 
-    await hydrate(client, manifest, dispatch)
+    if (manifest.steps.length) await hydrate(client, manifest, dispatch)
   }, [])
+
+  const load = useCallback(
+    async (manifestUrl: string, isReplay: boolean, label?: string) => {
+      dispatch({ type: 'reset' })
+      dispatch({ type: 'error', error: null })
+      let manifest: RunManifest
+      try {
+        const res = await fetch(manifestUrl, { cache: 'no-store' })
+        if (!res.ok) throw new Error(`${res.status}`)
+        manifest = (await res.json()) as RunManifest
+      } catch {
+        dispatch({ type: 'chain', status: 'unavailable' })
+        dispatch({
+          type: 'error',
+          error: `No run manifest at ${manifestUrl}. Start a chain and run \`npm run demo\`.`,
+        })
+        return
+      }
+      await applyManifest(manifest, isReplay, label)
+    },
+    [applyManifest],
+  )
+
+  const pullStatus = useCallback(async (): Promise<DemoStatus | null> => {
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' })
+      if (!res.ok) return null
+      return (await res.json()) as DemoStatus
+    } catch {
+      return null
+    }
+  }, [])
+
+  const attachStatus = useCallback(
+    async (s: DemoStatus) => {
+      if (!s.deployment) return
+      const manifest: RunManifest = {
+        label: 'live',
+        recordedAt: s.recordedAt ?? new Date().toISOString(),
+        chainId: s.chainId,
+        rpcUrl: s.rpcUrl,
+        deployment: s.deployment,
+        relayHash: (s.relayHash ?? `0x${'00'.repeat(32)}`) as Hash,
+        steps: s.steps,
+      }
+      await applyManifest(manifest, false)
+      dispatch({ type: 'busy', busy: s.running, message: s.message })
+      if (s.error) dispatch({ type: 'error', error: s.error })
+    },
+    [applyManifest],
+  )
+
+  const fire = useCallback(async () => {
+    if (fireLock.current) return
+    const ready = await pullStatus()
+    if (!ready) {
+      await load('/run/live.json', false)
+      return
+    }
+    if (!ready.ready) {
+      dispatch({ type: 'error', error: ready.message || 'demo server is still booting' })
+      return
+    }
+    if (ready.running) {
+      await attachStatus(ready)
+      return
+    }
+
+    fireLock.current = true
+    dispatch({ type: 'reset' })
+    dispatch({ type: 'error', error: null })
+    dispatch({ type: 'busy', busy: true, message: 'firing' })
+    try {
+      const kicked = await fetch('/api/run', { method: 'POST' })
+      if (kicked.status !== 202 && kicked.status !== 409) {
+        throw new Error(`demo server returned ${kicked.status}`)
+      }
+      for (;;) {
+        const s = await pullStatus()
+        if (!s) break
+        await attachStatus(s)
+        if (!s.running) break
+        await new Promise((r) => setTimeout(r, 400))
+      }
+    } catch (e) {
+      dispatch({
+        type: 'error',
+        error: e instanceof Error ? e.message : 'could not reach the demo server',
+      })
+      await load('/run/live.json', false)
+    } finally {
+      dispatch({ type: 'busy', busy: false })
+      fireLock.current = false
+    }
+  }, [attachStatus, load, pullStatus])
 
   // Live plate marker: poll slot0 every 2s (frontend PRD 6).
   useEffect(() => {
@@ -131,7 +225,7 @@ export function useRun() {
     }
   }, [state.deployment])
 
-  return { state, load, dispatch }
+  return { state, load, fire, pullStatus, attachStatus, dispatch }
 }
 
 type Dispatch = (a: Parameters<typeof reducer>[1]) => void
@@ -328,7 +422,9 @@ async function hydrate(client: PublicClient, m: RunManifest, dispatch: Dispatch)
     },
   })
 
-  dispatch({ type: 'phase', phase: 'complete' })
+  const landed = Boolean(stepById.get('landProtected')?.hash || stepById.get('landControl')?.hash)
+  const finished = Boolean(stepById.get('backrunProtected')?.hash || stepById.get('backrunControl')?.hash)
+  dispatch({ type: 'phase', phase: finished ? 'complete' : landed ? 'settled' : 'landing' })
 }
 
 export type { RaceState }

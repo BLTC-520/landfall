@@ -241,7 +241,7 @@ contract Demo is Script {
 
     function landControl() external {
         Ctx memory c = _ctx();
-        _fill(c, c.plainKey, keccak256("landfall-demo-control"));
+        _fill(c, c.plainKey, _controlHash());
     }
 
     function landProtected() external {
@@ -294,8 +294,14 @@ contract Demo is Script {
         );
     }
 
-    function _relayHash() internal pure returns (bytes32) {
-        return keccak256("landfall-demo-arrival");
+    function _relayHash() internal view returns (bytes32) {
+        // DEMO_SALT lets the control server fire more than once in a session without
+        // colliding with an already-Registered arrival.
+        return keccak256(bytes(vm.envOr("DEMO_SALT", string("landfall-demo-arrival"))));
+    }
+
+    function _controlHash() internal view returns (bytes32) {
+        return keccak256(bytes(string.concat(vm.envOr("DEMO_SALT", string("landfall-demo-arrival")), "-control")));
     }
 
     function _orderedTokens() internal returns (MockERC20 usdc, MockERC20 weth) {

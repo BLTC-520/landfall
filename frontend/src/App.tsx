@@ -17,19 +17,30 @@ const SECTIONS = [
 ] as const
 
 export default function App() {
-  const { state, load } = useRun()
+  const { state, load, fire, pullStatus, attachStatus } = useRun()
   const [showHelp, setShowHelp] = useState(false)
   const refs = useRef<Record<string, HTMLElement | null>>({})
 
-  const loadLive = useCallback(() => void load('/run/live.json', false), [load])
   const loadReplay = useCallback(
     () => void load('/replay/archived-run.json', true, 'archived run'),
     [load],
   )
 
   useEffect(() => {
-    loadLive()
-  }, [loadLive])
+    let cancelled = false
+    void (async () => {
+      const s = await pullStatus()
+      if (cancelled) return
+      if (s?.ready && s.deployment) {
+        await attachStatus(s)
+        return
+      }
+      await load('/run/live.json', false)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [attachStatus, load, pullStatus])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -39,7 +50,7 @@ export default function App() {
         refs.current[s.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       } else if (e.key === ' ') {
         e.preventDefault()
-        loadLive()
+        void fire()
       } else if (e.key === 'r' || e.key === 'R') {
         loadReplay()
       } else if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
@@ -50,7 +61,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [loadLive, loadReplay])
+  }, [fire, loadReplay])
 
   const { arrival, decision, poolState, deployment, solvency } = state
 
@@ -105,18 +116,21 @@ export default function App() {
                 color: state.chainStatus === 'connected' ? 'var(--signal-clear)' : 'var(--chart-depth)',
               }}
             >
-              {state.chainStatus === 'connected'
-                ? `chain ${deployment?.chainId ?? '—'} · connected`
-                : state.chainStatus === 'unavailable'
-                  ? 'awaiting chain'
-                  : 'connecting…'}
+              {state.busy
+                ? state.ticker ?? 'firing'
+                : state.chainStatus === 'connected'
+                  ? `chain ${deployment?.chainId ?? '—'} · armed`
+                  : state.chainStatus === 'unavailable'
+                    ? 'awaiting chain'
+                    : 'connecting…'}
             </span>
             <div className="flex gap-2">
               <button
-                className="text-caption px-3 py-1.5 border border-chart-ink hover:bg-chart-water"
-                onClick={loadLive}
+                className="text-caption px-3 py-1.5 border border-chart-ink hover:bg-chart-water disabled:opacity-50"
+                onClick={() => void fire()}
+                disabled={state.busy}
               >
-                Run live <span className="tnum opacity-60">[space]</span>
+                {state.busy ? 'Firing…' : 'Run live'} <span className="tnum opacity-60">[space]</span>
               </button>
               <button
                 className="text-caption px-3 py-1.5 border border-chart-depth text-chart-depth hover:bg-chart-water"
@@ -227,7 +241,7 @@ export default function App() {
               <dt className="tnum">1 – 4</dt>
               <dd>jump to section</dd>
               <dt className="tnum">space</dt>
-              <dd>run the live demo</dd>
+              <dd>fire both lanes on the live chain</dd>
               <dt className="tnum">r</dt>
               <dd>load the archived replay (labelled at all times)</dd>
               <dt className="tnum">?</dt>

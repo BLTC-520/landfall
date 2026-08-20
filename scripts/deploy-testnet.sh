@@ -86,6 +86,9 @@ deploy () {
   c "   -> $name"
   ( cd contracts && \
     POOL_MANAGER="$4" \
+    SPOKE_POOL="${5:-}" \
+    TOKEN0="${6:-$TOKEN0}" \
+    TOKEN1="${7:-$TOKEN1}" \
     forge script script/Deploy.s.sol:Deploy \
       --rpc-url "$rpc" --broadcast --verify \
       --etherscan-api-key "$scan_key" \
@@ -93,8 +96,13 @@ deploy () {
   ok "$name deployed and submitted for verification"
 }
 
-deploy "sepolia"      "$SEPOLIA_RPC_URL"      "${ETHERSCAN_API_KEY:-}" "$POOL_MANAGER_SEPOLIA"
-deploy "base-sepolia" "$BASE_SEPOLIA_RPC_URL" "${BASESCAN_API_KEY:-}"  "$POOL_MANAGER_BASE_SEPOLIA"
+: "${SPOKE_POOL_SEPOLIA:=${SPOKE_POOL:-}}"
+: "${SPOKE_POOL_BASE_SEPOLIA:=}"
+: "${TOKEN0_BASE_SEPOLIA:=$TOKEN0}"
+: "${TOKEN1_BASE_SEPOLIA:=$TOKEN1}"
+
+deploy "sepolia"      "$SEPOLIA_RPC_URL"      "${ETHERSCAN_API_KEY:-}" "$POOL_MANAGER_SEPOLIA"      "$SPOKE_POOL_SEPOLIA"      "$TOKEN0"                 "$TOKEN1"
+deploy "base-sepolia" "$BASE_SEPOLIA_RPC_URL" "${BASESCAN_API_KEY:-}"  "$POOL_MANAGER_BASE_SEPOLIA" "$SPOKE_POOL_BASE_SEPOLIA" "$TOKEN0_BASE_SEPOLIA" "$TOKEN1_BASE_SEPOLIA"
 
 # ---------------------------------------------------------------------------------------------
 c "== report =="

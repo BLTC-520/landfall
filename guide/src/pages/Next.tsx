@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+
 export function NextPage() {
   return (
     <main className="mx-auto max-w-page px-4 py-10">
@@ -58,7 +60,13 @@ export function NextPage() {
         <h2 className="font-cond text-[28px] font-bold">你現在就能做的事</h2>
         <ol className="space-y-3">
           <li>在 contracts 跑 forge test --match-test test_Comparative -vv，自己看四個標題數字。</li>
-          <li>在 frontend 跑 npm install && npm run demo，用本機鏈看儀表。</li>
+          <li>
+            在 frontend 跑 npm install && npm run demo，用本機鏈看儀表。空白鍵實際廣播什麼，看
+            <Link to="/fire" className="underline decoration-depth/40 underline-offset-4">
+              上鏈
+            </Link>
+            。
+          </li>
           <li>準備一組 Sepolia RPC 和有錢的鑰匙，按上面的腳本部署。</li>
           <li>若要補正確性，先寫 VolEMA 的差分 fuzz，再談別的功能。</li>
         </ol>

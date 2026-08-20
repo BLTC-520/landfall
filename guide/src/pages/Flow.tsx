@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { FlightFlow } from '../components/diagrams/FlightFlow'
 import { PathDecision } from '../components/diagrams/PathDecision'
 import { UnlockCycle } from '../components/diagrams/UnlockCycle'
@@ -48,6 +49,17 @@ export function FlowPage() {
           <li>超過 landBy 才到：不當作成為落地，單會過期，保證金罰沒。</li>
           <li>不信任的合約拿別人的 relayHash 來 swap：當成普通交易，金庫一毛都不出。</li>
         </ul>
+      </section>
+
+      <section className="mt-12 max-w-prose space-y-4 text-[16px] leading-8">
+        <h2 className="font-cond text-[28px] font-bold">真的要發交易的時候</h2>
+        <p>
+          上面是合約裡的路徑。按空白鍵實際廣播什麼、為什麼一台 Anvil 不算跨鏈、測試網該打哪幾筆，寫在
+          <Link to="/fire" className="underline decoration-depth/40 underline-offset-4">
+            上鏈
+          </Link>
+          。
+        </p>
       </section>
     </main>
   )

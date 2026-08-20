@@ -107,6 +107,8 @@ export interface RaceState {
   replay: { active: boolean; label: string } | null
   chainStatus: 'unknown' | 'connected' | 'unavailable'
   error: string | null
+  busy: boolean
+  ticker: string | null
 }
 
 export const emptyLane = (label: string): LaneState => ({
@@ -132,6 +134,8 @@ export const initialState: RaceState = {
   replay: null,
   chainStatus: 'unknown',
   error: null,
+  busy: false,
+  ticker: null,
 }
 
 export type Action =
@@ -147,6 +151,7 @@ export type Action =
   | { type: 'priceBps'; bps: number }
   | { type: 'replay'; replay: RaceState['replay'] }
   | { type: 'error'; error: string | null }
+  | { type: 'busy'; busy: boolean; message?: string }
   | { type: 'reset' }
 
 export function reducer(state: RaceState, action: Action): RaceState {
@@ -183,8 +188,15 @@ export function reducer(state: RaceState, action: Action): RaceState {
       return { ...state, replay: action.replay }
     case 'error':
       return { ...state, error: action.error }
+    case 'busy':
+      return { ...state, busy: action.busy, ticker: action.message ?? (action.busy ? state.ticker : null) }
     case 'reset':
-      return { ...initialState, deployment: state.deployment, replay: state.replay }
+      return {
+        ...initialState,
+        deployment: state.deployment,
+        replay: state.replay,
+        chainStatus: state.chainStatus,
+      }
   }
 }
 
