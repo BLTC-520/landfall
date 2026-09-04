@@ -5,8 +5,6 @@ bridge transfer while it is still in flight, and — if the destination pool has
 the time the transfer lands — takes the trade away from the pool entirely and fills the user from
 reserve inventory at the locked price.
 
-UHI10 Hookathon · *Fair Flow Frontier* track · Across Protocol sponsor track
-
 ---
 
 ## The problem
@@ -75,6 +73,49 @@ Full write-up, including how P&L is measured so it cannot be argued with:
 
 Three paths, one decision, always logged.
 
+```mermaid
+flowchart LR
+  subgraph ORIGIN["Origin chain"]
+    D["depositV3()<br/>message = destination swap calldata"]
+    E["V3FundsDeposited<br/><b>publicly readable</b>"]
+    D --> E
+  end
+
+  subgraph FLIGHT["In flight — 60–180 s of dead time"]
+    R["register(relayHash)<br/>+ bond + premium"]
+    S["hook snapshots<br/>lockedSqrtPrice"]
+    R --> S
+  end
+
+  subgraph DEST["Destination chain"]
+    F["SpokePool.fillRelay"]
+    H["LandfallHandler<br/>.handleV3AcrossMessage"]
+    P["PoolManager.swap"]
+    B["LandfallHook.beforeSwap"]
+    F --> H --> P --> B
+  end
+
+  E -.->|attacker reads<br/>and frontruns| ATK["SandwichBot"]
+  E --> R
+  S --> F
+  ATK -.->|pushes the pool| P
+
+  B --> C1{"reserve can<br/>cover the band?"}
+  C1 -- no --> DEC["<b>DECLINE</b><br/>plain v4 swap"]
+  C1 -- yes --> C2{"lock absurd?<br/>fav > 3 × band"}
+  C2 -- yes --> DEC
+  C2 -- no --> TH{"|spot − fair|<br/>adverse > θ?"}
+  TH -- no --> PA["<b>PASS-THROUGH</b><br/>pool executes,<br/>afterSwap trues up<br/>within ±band"]
+  TH -- yes --> PB["<b>INTERCEPT</b><br/>pool untouched,<br/>reserve fills at<br/>the locked price"]
+
+  classDef bad fill:#fdeae6,stroke:#c8462f,color:#7a2a1c
+  classDef good fill:#e6f2ec,stroke:#2e7d5b,color:#1c4a36
+  classDef quiet fill:#eef4f7,stroke:#3e7a8c,color:#13323f
+  class ATK bad
+  class PB good
+  class DEC quiet
+```
+
 | | When | What the user gets |
 |---|---|---|
 | **A — Pass-through** | Pool is where it should be (`\|spot − fair\|` within θ) | Pool executes normally; `afterSwap` trues up the difference against the locked price, symmetrically, capped at `bandBps` |
@@ -82,7 +123,7 @@ Three paths, one decision, always logged.
 | **C — Decline** | Reserve can't cover it, lock is absurd, oracle is stale, or the hook is disabled | An ordinary v4 swap — and the event says exactly which reason |
 
 Every landing emits one `PathSelected` log carrying the path, the reason and all three reference
-prices, so any integrator (or the demo frontend) can explain a landing without inferring anything.
+prices, so any integrator can explain a landing without inferring anything.
 
 ### The load-bearing detail
 
@@ -151,94 +192,27 @@ the bond goes to the reserve, so cheap reserve-blocking registrations aren't fre
 
 ---
 
-## Try it
+## Getting started
 
-The judge instrument is a static page. No wallet, no RPC. Press `space` to replay the race.
-
-**Live:** https://landfall-black.vercel.app — contracts on Ethereum Sepolia and Base Sepolia; the replay is a recorded Anvil run. No wallet.
+**App:** https://landfall-black.vercel.app
 
 ```bash
 git clone --recurse-submodules <repo> && cd landfall
 
-# 1. the headline claim (~30 s)
+# headline claim (~30 s)
 cd contracts && forge test --match-test test_Comparative -vv
 
-# 2. everything else (~15 s)
+# full suite (~15 s)
 forge test
 
-# 3. the demo, on a real chain, one command
-cd ../frontend && npm install && npm run demo
+# frontend
+cd ../frontend && npm install && npm run dev
 ```
-
-`npm run demo` starts a local chain, deploys Uniswap v4 and Landfall onto it, warms the 60-second
-oracle with heartbeat swaps, runs the Demo Day scenario as **eight separate broadcast
-transactions**, writes a snapshot of the resulting receipts, and serves the frontend at
-<http://localhost:5173>. The frontend decodes every number it displays out of those receipts.
-**Nothing on screen is a literal.** The hosted site loads the same snapshot without a chain.
 
 Prerequisites: [Foundry](https://getfoundry.sh) and Node 18+.
 
 New to the problem? `cd guide && npm install && npm run dev` serves a plain-language explainer of
 what a sandwich is, why bridge arrivals are exposed, and what the hook does about it.
-
-Five-minute talk track, keyed to the site: [`docs/VIDEO_SCRIPT.md`](docs/VIDEO_SCRIPT.md).
-
----
-
-## The demo instrument
-
-A judge-facing instrument, not a landing page. Five talk slides, then four sections. No wallet needed to watch. Skip to the race from any slide.
-
-1. **The Race** — two lanes, identical inputs, both with the bot armed. The sign flip on attacker
-   P&L is the single most important pixel.
-2. **Flight Tracker** — the decoded Across message, in `--signal-buoy`, with `PUBLIC FROM t=0`.
-   This is the argument for the whole project.
-3. **Mechanism Inspector** — every row shows its provenance, straight out of one `PathSelected` log.
-4. **Reserve & Receipts** — the solvency bar and a plain table of clickable hashes.
-
-Above them sits the **approach plate**: a hand-rolled SVG where the corridor is `±bandBps`, the
-dashed gate is θ, the solid rule is the lock and the dashed rule is the fair price. When those two
-rules diverge during a long flight, the gap *is* the drift-masked-sandwich argument made visible.
-The gate has three terminal states — `PASS-THROUGH`, `INTERCEPT`, `DECLINE` — with decline rendered
-quietly in `--chart-depth` so it never competes with the interception moment.
-
-| key | action |
-|---|---|
-| `0` | talk slides |
-| `↓` / `↑` | next / previous talk slide |
-| `1` – `4` | jump to the instrument |
-| `space` | play the recorded race (~6 s, hashes then the sign flip) |
-| `r` | skip to the completed result |
-| `?` | shortcuts overlay |
-| `esc` | close |
-
-The hosted page loads a snapshot of archived receipts and decodes them in the browser. The buoy
-bar stays up so nobody mistakes it for a live chain. `space` restages that recording; it does not
-broadcast anything. `prefers-reduced-motion` jumps rather than stages.
-
-Responsive to 375 px, visible keyboard focus everywhere.
-
-### Demo script — five minutes
-
-Full speak-aloud track: [`docs/VIDEO_SCRIPT.md`](docs/VIDEO_SCRIPT.md). Two minutes on the five slides, three minutes on the recorded run.
-
-| Time | Say | Screen |
-|---|---|---|
-| 0:00–0:20 | "Landfall. Guaranteed arrival pricing for announced cross-chain swaps." | Slide 1 |
-| 0:20–0:50 | "When you bridge with Across, the destination swap is already public." | Slide 2 |
-| 0:50–1:15 | "You cannot encrypt it, delay it, or hide the pool. So we price it." | Slide 3 |
-| 1:15–1:50 | "Lock during flight. Pass-through, intercept, or decline." | Slide 4 |
-| 1:50–2:00 | "Same attacker, same block. Plus 329 becomes minus 59." | Slide 5 |
-| 2:00–2:10 | Press `space`. Don't talk over the hashes. | The Race |
-| 2:10–3:15 | "User 2.87 vs 2.99. Attacker +329 → −59." | The Race, settled |
-| 3:15–3:50 | "This is public from t=0. You cannot take it away." | Flight Tracker |
-| 3:50–4:20 | "θ against the landing TWAP, never the lock." | Mechanism Inspector |
-| 4:20–4:40 | "Every number is a receipt." | Receipts |
-| 4:40–5:00 | "The attack isn't deterred. It's made loss-making." | The Race |
-
-If a judge asks about the third state: *"Landfall declines when the reserve can't cover it, or the
-lock has gone stale, or the oracle is too thin — it degrades to a plain v4 swap and says so in the
-event."*
 
 ---
 
@@ -279,8 +253,6 @@ What was done instead, so the gap is as small as it can honestly be:
   rather than passing when the variable is absent.
 - **`script/Deploy.s.sol` is complete and chain-agnostic**, mining the CREATE2 salt against the
   canonical deterministic factory so both chains get the same hook address.
-- **The demo runs against a real chain** (local Anvil), so every number the frontend renders still
-  traces to a transaction hash.
 
 Supplying `SEPOLIA_RPC_URL`, `BASE_SEPOLIA_RPC_URL` and a funded `PRIVATE_KEY` completes the
 remaining items with no code changes:
@@ -301,12 +273,12 @@ landfall/
 ├── contracts/          Foundry project
 │   ├── src/            LandfallHook, LandfallReserve, LandfallHandler, VolEMA, PremiumMath
 │   ├── test/           unit · integration · adversarial · invariant · fork
-│   └── script/         Deploy.s.sol (any chain) · Demo.s.sol (the scenario)
-├── frontend/           the demo instrument — Vite + React + TS + Tailwind, viem, no backend
-├── guide/              plain-language explainer site for readers new to MEV
+│   └── script/         Deploy.s.sol (any chain)
+├── frontend/           Vite + React + TS + Tailwind, viem, no backend
+├── guide/              plain-language explainer for readers new to MEV
 ├── docs/               architecture.md (mermaid) · DECISIONS.md
 ├── reports/            gas.md · comparative.md · invariant-10k.txt · coverage.md
-└── scripts/            demo.mjs (one-command pipeline) · deploy-testnet.sh
+└── scripts/            deploy-testnet.sh
 ```
 
 ## Not in scope yet
