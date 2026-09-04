@@ -20,8 +20,8 @@ import type { PathTaken } from '../state/demo'
 export interface PlateProps {
   /** Live pool price, in bps relative to the lock. Signed, arrival-oriented. */
   spotBps: number
-  /** Fair price (TWAP60) in bps relative to the lock. */
-  fairBps: number
+  /** Fair price (TWAP60) in bps relative to the lock. Null until a TWAP is sourced. */
+  fairBps: number | null
   bandBps: number
   thetaBps: number
   path: PathTaken
@@ -45,13 +45,14 @@ export function ApproachPlate({ spotBps, fairBps, bandBps, thetaBps, path, armed
   )
 
   const xLock = x(0)
-  const xFair = x(fairBps)
+  const xFair = fairBps === null ? null : x(fairBps)
   const xSpot = x(spotBps)
   const xBandLo = x(-bandBps)
   const xBandHi = x(bandBps)
   // The gate sits at theta ADVERSE of the fair price. For a zeroForOne arrival that is to the
   // left; the caller has already oriented spotBps/fairBps so that "adverse" means "smaller".
-  const xGate = x(fairBps - thetaBps)
+  const xGate = fairBps === null ? null : x(fairBps - thetaBps)
+  const breached = armed && fairBps !== null && spotBps < fairBps - thetaBps
 
   const gate =
     path === 'intercept'
@@ -62,7 +63,6 @@ export function ApproachPlate({ spotBps, fairBps, bandBps, thetaBps, path, armed
           ? { label: 'PASS-THROUGH', fill: 'var(--chart-water)', ink: 'var(--chart-ink)' }
           : { label: 'AWAITING ARRIVAL', fill: 'transparent', ink: 'var(--chart-depth)' }
 
-  const breached = armed && spotBps < fairBps - thetaBps
   const markerColour = breached ? 'var(--signal-buoy)' : 'var(--chart-ink)'
 
   return (
@@ -125,7 +125,7 @@ export function ApproachPlate({ spotBps, fairBps, bandBps, thetaBps, path, armed
         </text>
 
         {/* the fair price: a dashed rule. Their divergence is the drift argument. */}
-        {armed && (
+        {armed && xFair !== null && (
           <>
             <line
               x1={xFair}
@@ -143,7 +143,7 @@ export function ApproachPlate({ spotBps, fairBps, bandBps, thetaBps, path, armed
         )}
 
         {/* the theta gate: dashed vertical at the interception threshold, drawn off FAIR */}
-        {armed && (
+        {armed && xGate !== null && (
           <>
             <line
               x1={xGate}

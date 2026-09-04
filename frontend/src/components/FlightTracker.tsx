@@ -1,7 +1,8 @@
+import type { Hash } from 'viem'
 import type { Deployment } from '../lib/chain'
-import { explorerTx } from '../lib/chain'
 import { truncHash, units } from '../lib/format'
 import type { FlightView } from '../state/demo'
+import { HashLink } from './HashLink'
 
 /**
  * Frontend PRD 4, Section 2 - makes the announcement viscerally obvious.
@@ -14,22 +15,22 @@ import type { FlightView } from '../state/demo'
 interface Props {
   flight: FlightView
   deployment: Deployment | null
+  onOpenReceipt: (hash: Hash) => void
 }
 
 function Node({
   t,
   label,
   hash,
-  chainId,
   align = 'left',
+  onOpen,
 }: {
   t: string
   label: string
   hash: string | null
-  chainId: number
   align?: 'left' | 'right'
+  onOpen: (hash: Hash) => void
 }) {
-  const href = hash ? explorerTx(chainId, hash as `0x${string}`) : null
   return (
     <div className={`flex flex-col gap-0.5 ${align === 'right' ? 'items-end text-right' : 'items-start'}`}>
       <div className="flex items-center gap-2">
@@ -42,22 +43,16 @@ function Node({
       <span className="tnum text-caption text-chart-depth pl-[18px]">{t}</span>
       <span className="tnum text-caption pl-[18px]">
         {hash ? (
-          href ? (
-            <a className="underline decoration-chart-depth/40 underline-offset-2" href={href} target="_blank" rel="noreferrer">
-              {truncHash(hash, 8, 4)}
-            </a>
-          ) : (
-            truncHash(hash, 8, 4)
-          )
+          <HashLink hash={hash} head={8} tail={4} onOpen={onOpen} />
         ) : (
-          <span className="text-chart-depth/70">awaiting chain</span>
+          <span className="text-chart-depth/70">—</span>
         )}
       </span>
     </div>
   )
 }
 
-export function FlightTracker({ flight, deployment }: Props) {
+export function FlightTracker({ flight, deployment, onOpenReceipt }: Props) {
   const chainId = deployment?.chainId ?? 0
   const t0 = flight.depositAt
   const rel = (t?: number) => (t === undefined || t0 === undefined ? '—' : `t = +${t - t0}s`)
@@ -71,11 +66,11 @@ export function FlightTracker({ flight, deployment }: Props) {
         <div className="flex items-baseline justify-between mb-4">
           <div>
             <div className="eyebrow text-eyebrow">origin</div>
-            <div className="font-display text-h3">Sepolia</div>
+            <div className="font-display text-h3">{chainId === 31337 ? 'Anvil' : 'Sepolia'}</div>
           </div>
           <div className="text-right">
             <div className="eyebrow text-eyebrow">destination</div>
-            <div className="font-display text-h3">Base Sepolia</div>
+            <div className="font-display text-h3">{chainId === 31337 ? 'Anvil' : 'Base Sepolia'}</div>
           </div>
         </div>
 
@@ -88,9 +83,9 @@ export function FlightTracker({ flight, deployment }: Props) {
             }}
           />
           <div className="flex justify-between gap-4">
-            <Node t={rel(flight.depositAt)} label="V3FundsDeposited" hash={flight.originTx} chainId={chainId} />
-            <Node t={rel(flight.registerAt)} label="register()" hash={flight.registerTx} chainId={chainId} />
-            <Node t={rel(flight.fillAt)} label="fillRelay" hash={flight.fillTx} chainId={chainId} align="right" />
+            <Node t={rel(flight.depositAt)} label="V3FundsDeposited" hash={flight.originTx} onOpen={onOpenReceipt} />
+            <Node t={rel(flight.registerAt)} label="register()" hash={flight.registerTx} onOpen={onOpenReceipt} />
+            <Node t={rel(flight.fillAt)} label="fillRelay" hash={flight.fillTx} onOpen={onOpenReceipt} align="right" />
           </div>
         </div>
 

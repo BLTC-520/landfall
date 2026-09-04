@@ -215,6 +215,19 @@ the `address(0)` case. Stated as a boundary rather than half-built, in the same 
 
 **Date:** 2026-08-18 / 2026-08-20
 
+### D-023 — Hosted demo replays archived receipts, not a live RPC
+
+Frontend PRD §9 said replay "re-reads archived tx hashes live from the explorer — NOT hardcoded
+numbers." That is still the local `npm run demo` path. A public URL for judges cannot assume
+Anvil or a testnet RPC, so the hosted instrument loads `frontend/public/replay/snapshot.json`.
+
+The snapshot stores **raw logs and `eth_call` return data**, not display literals. The browser
+runs the same `decodeEventLog` path as a live read. The buoy banner stays up for as long as a
+snapshot is on screen, and never claims the chain is live. `space` restages that recording;
+`r` skips to the completed state.
+
+**Date:** 2026-09-04
+
 ---
 
 ## Blockers
@@ -244,7 +257,8 @@ for the frontend.
    canonical deterministic factory so both chains get the same hook address, primes the oracle
    buffer, seeds the reserve, and writes a deployment JSON the frontend reads.
 4. **The frontend runs against a local Anvil chain**, so every number it renders still traces to
-   a real transaction hash and real logs. Nothing is simulated.
+   a real transaction hash and real logs. Nothing is simulated. The hosted judge page is the
+   same decoder pointed at archived receipts (D-023), so the instrument is playable without RPC.
 
 Supplying `SEPOLIA_RPC_URL`, `BASE_SEPOLIA_RPC_URL` and a funded `PRIVATE_KEY` completes the
 remaining three deliverables with no code changes.

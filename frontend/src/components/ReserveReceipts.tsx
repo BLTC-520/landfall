@@ -1,7 +1,10 @@
+import type { Hash } from 'viem'
 import type { Deployment } from '../lib/chain'
-import { explorerAddress, explorerTx } from '../lib/chain'
+import { explorerAddress } from '../lib/chain'
+import { chainLabel } from '../lib/liveDeployments'
 import { truncHash, units } from '../lib/format'
 import type { SolvencyView, StepReceipt } from '../state/demo'
+import { HashLink } from './HashLink'
 
 /**
  * Frontend PRD 4, Section 4 - solvency and receipts.
@@ -13,8 +16,9 @@ import type { SolvencyView, StepReceipt } from '../state/demo'
 interface Props {
   solvency: SolvencyView | null
   deployments: Deployment[]
+  liveDeployments?: Deployment[]
   steps: StepReceipt[]
-  chainId: number
+  onOpenReceipt: (hash: Hash) => void
 }
 
 function SolvencyBar({
@@ -64,7 +68,64 @@ function SolvencyBar({
   )
 }
 
-export function ReserveReceipts({ solvency, deployments, steps, chainId }: Props) {
+function ContractRows({
+  deployments,
+  names,
+}: {
+  deployments: Deployment[]
+  names: readonly (keyof Pick<
+    Deployment,
+    'hook' | 'reserve' | 'handler' | 'poolManager' | 'spokePool'
+  >)[]
+}) {
+  const label: Record<(typeof names)[number], string> = {
+    hook: 'LandfallHook',
+    reserve: 'LandfallReserve',
+    handler: 'LandfallHandler',
+    poolManager: 'PoolManager',
+    spokePool: 'SpokePool',
+  }
+  return (
+    <>
+      {deployments.flatMap((d) =>
+        names.map((key) => {
+          const addr = d[key]
+          const href = explorerAddress(d.chainId, addr)
+          return (
+            <tr key={`${d.chainId}-${key}`} className="border-b border-chart-depth/15">
+              <td className="py-1.5 pr-3 text-caption whitespace-nowrap">{label[key]}</td>
+              <td className="py-1.5 pr-3 text-caption text-chart-depth whitespace-nowrap">
+                {chainLabel(d.chainId)}
+              </td>
+              <td className="py-1.5 tnum text-caption text-right">
+                {href ? (
+                  <a
+                    className="underline decoration-chart-depth/40 underline-offset-2"
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {truncHash(addr, 10, 6)}
+                  </a>
+                ) : (
+                  truncHash(addr, 10, 6)
+                )}
+              </td>
+            </tr>
+          )
+        }),
+      )}
+    </>
+  )
+}
+
+export function ReserveReceipts({
+  solvency,
+  deployments,
+  liveDeployments = [],
+  steps,
+  onOpenReceipt,
+}: Props) {
   const primary = deployments[0]
   const d0 = primary?.token0Decimals ?? 6
   const d1 = primary?.token1Decimals ?? 18
@@ -97,7 +158,7 @@ export function ReserveReceipts({ solvency, deployments, steps, chainId }: Props
             />
           </>
         ) : (
-          <p className="tnum text-caption text-chart-depth/70">awaiting chain</p>
+          <p className="tnum text-caption text-chart-depth/70">—</p>
         )}
       </div>
 
@@ -105,70 +166,56 @@ export function ReserveReceipts({ solvency, deployments, steps, chainId }: Props
         <h3 className="font-display text-h3 mb-3">Receipts</h3>
         <table className="w-full border-collapse mb-6">
           <tbody>
-            {steps.map((s) => {
-              const href = s.hash ? explorerTx(chainId, s.hash) : null
-              return (
-                <tr key={s.id} className="border-b border-chart-depth/15">
-                  <td className="py-1.5 pr-4 text-caption text-chart-depth whitespace-nowrap">{s.label}</td>
-                  <td className="py-1.5 tnum text-caption text-right">
-                    {s.hash ? (
-                      href ? (
-                        <a className="underline decoration-chart-depth/40 underline-offset-2" href={href} target="_blank" rel="noreferrer">
-                          {truncHash(s.hash)}
-                        </a>
-                      ) : (
-                        truncHash(s.hash)
-                      )
-                    ) : (
-                      <span className="text-chart-depth/70">{s.note ?? 'awaiting chain'}</span>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
+            {steps.map((s) => (
+              <tr key={s.id} className="border-b border-chart-depth/15">
+                <td className="py-1.5 pr-4 text-caption text-chart-depth whitespace-nowrap">{s.label}</td>
+                <td className="py-1.5 tnum text-caption text-right">
+                  {s.hash ? (
+                    <HashLink hash={s.hash} onOpen={onOpenReceipt} />
+                  ) : (
+                    <span className="text-chart-depth/70">{s.note ?? '—'}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
 
-        <h4 className="text-eyebrow uppercase tracking-widest text-chart-depth mb-2">Contracts</h4>
+        <h4 className="text-eyebrow uppercase tracking-widest text-chart-depth mb-2">
+          This run · Anvil
+        </h4>
         <table className="w-full border-collapse">
           <tbody>
             {deployments.length === 0 && (
               <tr>
-                <td className="py-2 tnum text-caption text-chart-depth/70">awaiting chain</td>
+                <td className="py-2 tnum text-caption text-chart-depth/70">—</td>
               </tr>
             )}
-            {deployments.flatMap((d) =>
-              (
-                [
-                  ['LandfallHook', d.hook],
-                  ['LandfallReserve', d.reserve],
-                  ['LandfallHandler', d.handler],
-                  ['PoolManager', d.poolManager],
-                  ['SpokePool', d.spokePool],
-                ] as const
-              ).map(([name, addr]) => {
-                const href = explorerAddress(d.chainId, addr)
-                return (
-                  <tr key={`${d.chainId}-${name}`} className="border-b border-chart-depth/15">
-                    <td className="py-1.5 pr-3 text-caption whitespace-nowrap">{name}</td>
-                    <td className="py-1.5 pr-3 text-caption text-chart-depth whitespace-nowrap">
-                      chain {d.chainId}
-                    </td>
-                    <td className="py-1.5 tnum text-caption text-right">
-                      {href ? (
-                        <a className="underline decoration-chart-depth/40 underline-offset-2" href={href} target="_blank" rel="noreferrer">
-                          {truncHash(addr, 10, 6)}
-                        </a>
-                      ) : (
-                        truncHash(addr, 10, 6)
-                      )}
-                    </td>
-                  </tr>
-                )
-              }),
-            )}
+            <ContractRows
+              deployments={deployments}
+              names={['hook', 'reserve', 'handler', 'poolManager', 'spokePool']}
+            />
           </tbody>
         </table>
+
+        {liveDeployments.length > 0 && (
+          <>
+            <h4 className="text-eyebrow uppercase tracking-widest text-chart-depth mt-6 mb-1">
+              Live testnets
+            </h4>
+            <p className="text-caption text-chart-depth mb-2">
+              Same contracts, installed against each chain&apos;s canonical Uniswap v4 PoolManager.
+            </p>
+            <table className="w-full border-collapse">
+              <tbody>
+                <ContractRows
+                  deployments={liveDeployments}
+                  names={['hook', 'reserve', 'handler']}
+                />
+              </tbody>
+            </table>
+          </>
+        )}
       </div>
     </div>
   )

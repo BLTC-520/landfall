@@ -1,4 +1,4 @@
-import type { Address, Hash } from 'viem'
+import type { Address, Hash, Hex } from 'viem'
 import type { Deployment } from '../lib/chain'
 
 /** Frontend PRD 5. Phase drives which panels are live and what the presenter's next key does. */
@@ -20,6 +20,16 @@ export interface StepReceipt {
   blockNumber?: bigint
   /** Only ever null when the step did not happen - never a placeholder. */
   note?: string
+}
+
+/** Archived tx, enough to open a receipt without an explorer. */
+export interface ReceiptRecord {
+  id: string
+  label: string
+  hash: Hash
+  blockNumber?: bigint
+  timestamp?: number
+  logs: { address?: Address; data: Hex; topics: Hex[] }[]
 }
 
 export interface LaneState {
@@ -105,8 +115,10 @@ export interface RaceState {
   poolPriceBps: number
   pathTaken: PathTaken
   replay: { active: boolean; label: string } | null
-  chainStatus: 'unknown' | 'connected' | 'unavailable'
+  chainStatus: 'unknown' | 'connected' | 'unavailable' | 'snapshot'
   error: string | null
+  playing: boolean
+  receipts: ReceiptRecord[]
 }
 
 export const emptyLane = (label: string): LaneState => ({
@@ -132,6 +144,8 @@ export const initialState: RaceState = {
   replay: null,
   chainStatus: 'unknown',
   error: null,
+  playing: false,
+  receipts: [],
 }
 
 export type Action =
@@ -147,6 +161,8 @@ export type Action =
   | { type: 'priceBps'; bps: number }
   | { type: 'replay'; replay: RaceState['replay'] }
   | { type: 'error'; error: string | null }
+  | { type: 'playing'; playing: boolean }
+  | { type: 'receipts'; receipts: ReceiptRecord[] }
   | { type: 'reset' }
 
 export function reducer(state: RaceState, action: Action): RaceState {
@@ -183,8 +199,18 @@ export function reducer(state: RaceState, action: Action): RaceState {
       return { ...state, replay: action.replay }
     case 'error':
       return { ...state, error: action.error }
+    case 'playing':
+      return { ...state, playing: action.playing }
+    case 'receipts':
+      return { ...state, receipts: action.receipts }
     case 'reset':
-      return { ...initialState, deployment: state.deployment, replay: state.replay }
+      return {
+        ...initialState,
+        deployment: state.deployment,
+        replay: state.replay,
+        chainStatus: state.chainStatus,
+        receipts: state.receipts,
+      }
   }
 }
 

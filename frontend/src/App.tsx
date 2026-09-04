@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Hash } from 'viem'
 import { ApproachPlate } from './components/ApproachPlate'
 import { FlightTracker } from './components/FlightTracker'
 import { MechanismInspector } from './components/MechanismInspector'
 import { Race } from './components/Race'
+import { ReceiptDrawer, findReceipt } from './components/ReceiptDrawer'
 import { ReserveReceipts } from './components/ReserveReceipts'
+import { TALK_SLIDE_IDS, TalkDeck } from './components/TalkDeck'
 import { useRun } from './hooks/useRun'
-import { DECLINE_LABEL } from './lib/chain'
+import { DECLINE_LABEL, explorerAddress } from './lib/chain'
+import { LIVE_DEPLOYMENTS, chainLabel } from './lib/liveDeployments'
+import { SNAPSHOT_URL } from './lib/snapshot'
 import { deviationBps } from './lib/format'
 import type { StepReceipt } from './state/demo'
 
@@ -16,41 +21,78 @@ const SECTIONS = [
   { id: 'receipts', n: 4, title: 'Reserve & Receipts', eyebrow: 'every number has a hash' },
 ] as const
 
-export default function App() {
-  const { state, load } = useRun()
-  const [showHelp, setShowHelp] = useState(false)
-  const refs = useRef<Record<string, HTMLElement | null>>({})
+function scrollToId(id: string, behavior: ScrollBehavior = 'smooth') {
+  document.getElementById(id)?.scrollIntoView({ behavior, block: 'start' })
+}
 
-  const loadLive = useCallback(() => void load('/run/live.json', false), [load])
-  const loadReplay = useCallback(
-    () => void load('/replay/archived-run.json', true, 'archived run'),
-    [load],
-  )
+/** Which talk slide currently owns the viewport, or null once the instrument is in view. */
+function activeTalkIndex(): number | null {
+  let best = -1
+  let bestRatio = 0.5
+  for (let i = 0; i < TALK_SLIDE_IDS.length; i++) {
+    const el = document.getElementById(TALK_SLIDE_IDS[i])
+    if (!el) continue
+    const r = el.getBoundingClientRect()
+    const visible = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0)
+    const ratio = visible / Math.max(r.height, 1)
+    if (ratio > bestRatio) {
+      bestRatio = ratio
+      best = i
+    }
+  }
+  return best === -1 ? null : best
+}
+
+export default function App() {
+  const { state, load, play, skip } = useRun()
+  const [showHelp, setShowHelp] = useState(false)
+  const [openHash, setOpenHash] = useState<Hash | null>(null)
+  const refs = useRef<Record<string, HTMLElement | null>>({})
+  const openReceipt = useCallback((hash: Hash) => setOpenHash(hash), [])
+  const closeReceipt = useCallback(() => setOpenHash(null), [])
+
+  const loadDefault = useCallback(() => {
+    const prod = import.meta.env.PROD
+    void load(prod ? SNAPSHOT_URL : '/run/live.json', prod)
+  }, [load])
 
   useEffect(() => {
-    loadLive()
-  }, [loadLive])
+    loadDefault()
+  }, [loadDefault])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
-      if (e.key >= '1' && e.key <= '4') {
+      if (e.key === '0') {
+        scrollToId('talk-1', 'auto')
+      } else if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+        const i = activeTalkIndex()
+        if (i === null) return
+        e.preventDefault()
+        scrollToId(i < TALK_SLIDE_IDS.length - 1 ? TALK_SLIDE_IDS[i + 1] : 'race', 'auto')
+      } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+        const i = activeTalkIndex()
+        if (i === null) return
+        e.preventDefault()
+        if (i > 0) scrollToId(TALK_SLIDE_IDS[i - 1], 'auto')
+      } else if (e.key >= '1' && e.key <= '4') {
         const s = SECTIONS[Number(e.key) - 1]
         refs.current[s.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       } else if (e.key === ' ') {
         e.preventDefault()
-        loadLive()
+        play()
       } else if (e.key === 'r' || e.key === 'R') {
-        loadReplay()
+        skip()
       } else if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
         setShowHelp((v) => !v)
       } else if (e.key === 'Escape') {
+        setOpenHash(null)
         setShowHelp(false)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [loadLive, loadReplay])
+  }, [play, skip])
 
   const { arrival, decision, poolState, deployment, solvency } = state
 
@@ -60,7 +102,10 @@ export default function App() {
   const lockRef = decision?.lockedSqrtPriceX96 ?? arrival?.lockedSqrtPriceX96
   const spotBps =
     orient * deviationBps(decision?.spotSqrtPriceX96 ?? poolState?.spotSqrtPriceX96, lockRef)
-  const fairBps = orient * deviationBps(decision?.fairSqrtPriceX96 ?? poolState?.twapSqrtPriceX96, lockRef)
+  const fairBps =
+    decision || poolState
+      ? orient * deviationBps(decision?.fairSqrtPriceX96 ?? poolState?.twapSqrtPriceX96, lockRef)
+      : null
 
   const steps: StepReceipt[] = [
     state.flight.originTx ? { id: 'deposit', label: 'origin deposit', hash: state.flight.originTx } : { id: 'deposit', label: 'origin deposit', hash: null },
@@ -73,15 +118,31 @@ export default function App() {
     state.landfall.backrun ?? { id: 'bp', label: 'backrun · Landfall', hash: null },
   ]
 
+  const chainChip =
+    state.chainStatus === 'snapshot'
+      ? 'archived receipts'
+      : state.chainStatus === 'connected'
+        ? `chain ${deployment?.chainId ?? '—'} · connected`
+        : state.chainStatus === 'unavailable'
+          ? 'awaiting chain'
+          : 'connecting…'
+
+  const skipToRace = useCallback(() => {
+    refs.current.race?.scrollIntoView({ behavior: 'auto', block: 'start' })
+  }, [])
+
   return (
     <div className="min-h-screen bg-chart-shoal text-chart-ink">
+      <TalkDeck onSkip={skipToRace} />
+
+      <div id="instrument">
       {state.replay?.active && (
         <div
           className="sticky top-0 z-40 w-full px-4 py-2 tnum text-caption font-bold tracking-wide text-center"
           style={{ background: 'var(--signal-buoy)', color: 'var(--chart-shoal)' }}
           role="status"
         >
-          REPLAY — {state.replay.label} · re-read live from chain, not hardcoded
+          REPLAY — decoded from archived receipts, not hardcoded
         </div>
       )}
 
@@ -96,33 +157,64 @@ export default function App() {
               if the pool has been pushed off that snapshot when the fill lands, the hook takes the trade
               away from the pool entirely.
             </p>
+            <p className="mt-3 text-caption text-chart-depth max-w-[62ch]">
+              Hook, reserve and handler are live on Ethereum Sepolia and Base Sepolia. The race
+              below is a recorded Anvil run. No wallet. Press <span className="tnum">space</span> to
+              replay.
+            </p>
           </div>
           <div className="flex flex-col items-end gap-2">
             <span
               className="tnum text-caption px-2 py-1 border"
               style={{
-                borderColor: state.chainStatus === 'connected' ? 'var(--signal-clear)' : 'var(--chart-depth)',
-                color: state.chainStatus === 'connected' ? 'var(--signal-clear)' : 'var(--chart-depth)',
+                borderColor:
+                  state.chainStatus === 'connected' || state.chainStatus === 'snapshot'
+                    ? 'var(--signal-clear)'
+                    : 'var(--chart-depth)',
+                color:
+                  state.chainStatus === 'connected' || state.chainStatus === 'snapshot'
+                    ? 'var(--signal-clear)'
+                    : 'var(--chart-depth)',
               }}
             >
-              {state.chainStatus === 'connected'
-                ? `chain ${deployment?.chainId ?? '—'} · connected`
-                : state.chainStatus === 'unavailable'
-                  ? 'awaiting chain'
-                  : 'connecting…'}
+              {chainChip}
             </span>
+            <p className="text-caption text-chart-depth text-right">
+              {LIVE_DEPLOYMENTS.map((d, i) => {
+                const href = explorerAddress(d.chainId, d.hook)
+                const name = chainLabel(d.chainId)
+                return (
+                  <span key={d.chainId}>
+                    {i > 0 ? ' · ' : null}
+                    {href ? (
+                      <a
+                        className="underline decoration-chart-depth/40 underline-offset-2 hover:decoration-chart-ink"
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {name}
+                      </a>
+                    ) : (
+                      name
+                    )}
+                  </span>
+                )
+              })}
+            </p>
             <div className="flex gap-2">
               <button
                 className="text-caption px-3 py-1.5 border border-chart-ink hover:bg-chart-water"
-                onClick={loadLive}
+                onClick={play}
+                disabled={state.playing}
               >
-                Run live <span className="tnum opacity-60">[space]</span>
+                {state.playing ? 'Playing…' : 'Play the race'} <span className="tnum opacity-60">[space]</span>
               </button>
               <button
                 className="text-caption px-3 py-1.5 border border-chart-depth text-chart-depth hover:bg-chart-water"
-                onClick={loadReplay}
+                onClick={skip}
               >
-                Replay <span className="tnum opacity-60">[r]</span>
+                Skip to result <span className="tnum opacity-60">[r]</span>
               </button>
               <button
                 className="text-caption px-3 py-1.5 border border-chart-depth text-chart-depth hover:bg-chart-water"
@@ -142,7 +234,7 @@ export default function App() {
         )}
       </header>
 
-      {/* the signature element owns the top of the page */}
+      {/* plate sits above the four instrument sections */}
       <div className="max-w-[1180px] mx-auto px-5 pb-10">
         <ApproachPlate
           spotBps={spotBps}
@@ -177,9 +269,12 @@ export default function App() {
                 landfall={state.landfall}
                 deployment={deployment}
                 interceptedNoExit={state.pathTaken === 'intercept'}
+                onOpenReceipt={openReceipt}
               />
             )}
-            {s.id === 'flight' && <FlightTracker flight={state.flight} deployment={deployment} />}
+            {s.id === 'flight' && (
+              <FlightTracker flight={state.flight} deployment={deployment} onOpenReceipt={openReceipt} />
+            )}
             {s.id === 'inspector' && (
               <MechanismInspector
                 arrival={arrival}
@@ -193,8 +288,9 @@ export default function App() {
               <ReserveReceipts
                 solvency={solvency}
                 deployments={deployment ? [deployment] : []}
+                liveDeployments={LIVE_DEPLOYMENTS}
                 steps={steps}
-                chainId={deployment?.chainId ?? 0}
+                onOpenReceipt={openReceipt}
               />
             )}
           </section>
@@ -202,12 +298,22 @@ export default function App() {
 
         <footer className="rule pt-6 text-caption text-chart-depth">
           <p className="max-w-prose">
-            Every figure on this page is decoded from a transaction log the chain still holds. Nothing is
-            simulated. When the RPC is unreachable the panels read <span className="tnum">awaiting chain</span>{' '}
-            rather than showing a plausible number.
+            Every figure on this page is decoded in the browser from archived Anvil receipts. Nothing
+            is a display literal. Landfall is also deployed against Uniswap v4 on Ethereum Sepolia and
+            Base Sepolia; those addresses are in the receipts table, with explorer links. Click any
+            hash to open the receipt. The Anvil receipts are at{' '}
+            <span className="tnum">/replay/snapshot.json</span>. This page does not need a live RPC.
           </p>
         </footer>
       </main>
+
+      {openHash && findReceipt(state.receipts, openHash) && (
+        <ReceiptDrawer
+          receipt={findReceipt(state.receipts, openHash)!}
+          chainId={deployment?.chainId ?? 0}
+          onClose={closeReceipt}
+        />
+      )}
 
       {showHelp && (
         <div
@@ -224,12 +330,16 @@ export default function App() {
           >
             <h3 className="font-display text-h2 mb-4">Keyboard</h3>
             <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-caption">
+              <dt className="tnum">0</dt>
+              <dd>talk slides</dd>
+              <dt className="tnum">↓ / ↑</dt>
+              <dd>next / previous talk slide</dd>
               <dt className="tnum">1 – 4</dt>
-              <dd>jump to section</dd>
+              <dd>jump to the instrument</dd>
               <dt className="tnum">space</dt>
-              <dd>run the live demo</dd>
+              <dd>play the recorded race</dd>
               <dt className="tnum">r</dt>
-              <dd>load the archived replay (labelled at all times)</dd>
+              <dd>skip to the completed result</dd>
               <dt className="tnum">?</dt>
               <dd>this overlay</dd>
               <dt className="tnum">esc</dt>
@@ -244,6 +354,7 @@ export default function App() {
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

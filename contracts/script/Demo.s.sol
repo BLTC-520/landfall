@@ -207,14 +207,23 @@ contract Demo is Script {
         vm.stopBroadcast();
     }
 
+    /// @notice Registers the arrival and locks its price.
+    ///
+    /// @dev `LAND_BY_SECONDS` is the flight window. On a local chain the clock is advanced
+    ///      instantly and 300 s is ample; on a public testnet every step costs real wall-clock
+    ///      time, and an arrival that misses `landBy` is treated as an ordinary late fill
+    ///      (LandfallHook.sol:287) — the landing would silently route pass-through instead of
+    ///      INTERCEPT. `scripts/demo.mjs` raises this for real networks. The hook's own ceiling
+    ///      is `maxWindowSeconds` (600), so anything above that reverts `WindowTooLong`.
     function register() external {
         Ctx memory c = _ctx();
         bytes32 relayHash = _relayHash();
+        uint256 window = vm.envOr("LAND_BY_SECONDS", uint256(300));
         RegisterParams memory p = RegisterParams({
             key: c.protectedKey,
             zeroForOne: true,
             notional: NOTIONAL,
-            landBy: uint32(block.timestamp + 300)
+            landBy: uint32(block.timestamp + window)
         });
         LandfallHook.Quote memory q = c.hook.quoteRegistration(p);
         vm.startBroadcast(vm.envUint("PRIVATE_KEY"));

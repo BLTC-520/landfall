@@ -24,6 +24,8 @@ html {
   background: var(--chart-shoal);
   color: var(--chart-ink);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  scroll-snap-type: y proximity;
 }
 
 body {
@@ -80,5 +82,325 @@ body {
   *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
+  }
+  html {
+    scroll-behavior: auto;
+    scroll-snap-type: none;
+  }
+}
+
+/* Talk slides — 2-minute intro, one viewport each. Tokens match the instrument. */
+.talk-slide {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  padding: clamp(1rem, 4vw, 3.5rem);
+  box-sizing: border-box;
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--chart-depth) 11%, transparent) 0 1px,
+    transparent 1px 56px
+  );
+}
+
+.talk-slide::before {
+  content: attr(data-n);
+  position: absolute;
+  right: clamp(0.4rem, 2.5vw, 1.6rem);
+  bottom: clamp(-0.4rem, 0.5vh, 0.4rem);
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(5.5rem, 20vw, 14rem);
+  line-height: 0.75;
+  color: var(--chart-ink);
+  opacity: 0.07;
+  pointer-events: none;
+}
+
+.talk-slide-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: min(92vw, 1040px);
+  max-height: 100%;
+  width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+
+.talk-kicker {
+  font-family: 'Fraunces', Georgia, serif;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  text-transform: lowercase;
+  color: var(--chart-depth);
+  font-size: clamp(0.75rem, 1.5vw, 1rem);
+  margin: 0 0 clamp(0.4rem, 1.2vh, 0.9rem);
+}
+
+.talk-mark {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600;
+  font-size: clamp(1.45rem, 3.4vw, 2.2rem);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--chart-ink);
+  margin: 0 0 clamp(0.7rem, 1.8vh, 1.2rem);
+}
+
+.talk-title {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600;
+  line-height: 0.92;
+  font-size: clamp(3rem, 9vw, 6.4rem);
+  color: var(--chart-ink);
+  margin: 0;
+}
+
+.talk-h {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600;
+  font-size: clamp(1.45rem, 3.6vw, 2.6rem);
+  line-height: 1.18;
+  margin: 0;
+  max-width: 18em;
+}
+
+.talk-h-tight {
+  max-width: 22em;
+  margin-bottom: clamp(0.8rem, 2vh, 1.4rem);
+}
+
+.talk-lede {
+  font-size: clamp(1.05rem, 2.1vw, 1.6rem);
+  line-height: 1.35;
+  max-width: 22em;
+  margin: 0;
+  color: var(--chart-ink);
+}
+
+.talk-note {
+  font-size: clamp(0.85rem, 1.4vw, 1.1rem);
+  color: var(--chart-depth);
+  margin: 0;
+  max-width: 36em;
+}
+
+.talk-public {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  color: var(--signal-buoy);
+  font-size: clamp(1.35rem, 4.2vw, 2.8rem);
+  letter-spacing: 0.04em;
+  font-weight: 700;
+  margin: 0;
+}
+
+.talk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(0.45rem, 1.4vh, 1rem);
+}
+
+.talk-list-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.42fr) 1fr;
+  gap: clamp(0.6rem, 2vw, 1.6rem);
+  padding: clamp(0.45rem, 1.2vh, 0.85rem) 0;
+  border-top: 1px solid color-mix(in srgb, var(--chart-depth) 28%, transparent);
+}
+
+.talk-list-no {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.05rem, 2.2vw, 1.55rem);
+  line-height: 1.2;
+}
+
+.talk-list-because {
+  font-size: clamp(0.85rem, 1.5vw, 1.1rem);
+  color: var(--chart-depth);
+  line-height: 1.4;
+  align-self: center;
+}
+
+.talk-punch {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.15rem, 2.4vw, 1.75rem);
+  line-height: 1.25;
+  margin: clamp(1rem, 2.8vh, 1.8rem) 0 0;
+  max-width: 34em;
+  text-wrap: pretty;
+}
+
+.talk-paths {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(0.45rem, 1.3vh, 0.9rem);
+}
+
+.talk-path {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: clamp(0.7rem, 1.8vw, 1.2rem);
+  align-items: start;
+}
+
+.talk-path-code {
+  width: clamp(1.8rem, 3.2vw, 2.3rem);
+  height: clamp(1.8rem, 3.2vw, 2.3rem);
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--chart-ink);
+  font-size: clamp(0.8rem, 1.3vw, 0.95rem);
+  margin-top: 0.15rem;
+}
+
+.talk-path-name {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.05rem, 2vw, 1.4rem);
+  line-height: 1.2;
+}
+
+.talk-path-line {
+  margin: 0.15rem 0 0;
+  font-size: clamp(0.8rem, 1.35vw, 1.02rem);
+  color: var(--chart-depth);
+  line-height: 1.35;
+  max-width: 42em;
+}
+
+.talk-lanes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(0.8rem, 2.4vw, 1.6rem);
+  margin-top: clamp(0.4rem, 1.2vh, 0.9rem);
+}
+
+.talk-lane {
+  border: 1px solid color-mix(in srgb, var(--chart-depth) 32%, transparent);
+  border-top-width: 3px;
+  padding: clamp(0.85rem, 2vw, 1.4rem);
+  background: var(--chart-shoal);
+}
+
+.talk-lane[data-lane='buoy'] {
+  border-top-color: var(--signal-buoy);
+}
+
+.talk-lane[data-lane='clear'] {
+  border-top-color: var(--signal-clear);
+}
+
+.talk-lane-title {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: clamp(1.15rem, 2.2vw, 1.55rem);
+  margin: 0 0 clamp(0.7rem, 1.6vh, 1.1rem);
+}
+
+.talk-lane-label {
+  display: block;
+  font-size: clamp(0.65rem, 1vw, 0.78rem);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chart-depth);
+  margin-bottom: 0.2rem;
+}
+
+.talk-lane-num {
+  font-size: clamp(1.35rem, 3.2vw, 2.15rem);
+  line-height: 1.1;
+}
+
+.talk-lane-user {
+  margin: 0 0 clamp(0.7rem, 1.6vh, 1.1rem);
+}
+
+.talk-lane-pnl {
+  margin: 0;
+}
+
+.talk-lane-pnl[data-sign='plus'] .talk-lane-num {
+  color: var(--signal-buoy);
+}
+
+.talk-lane-pnl[data-sign='minus'] .talk-lane-num {
+  color: var(--signal-clear);
+}
+
+.talk-chrome {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  position: relative;
+  z-index: 1;
+  padding-top: clamp(0.4rem, 1vh, 0.8rem);
+  font-size: clamp(0.72rem, 1.1vw, 0.85rem);
+  color: var(--chart-depth);
+}
+
+.talk-chrome-hint {
+  opacity: 0.7;
+}
+
+.talk-skip {
+  background: transparent;
+  border: 1px solid var(--chart-ink);
+  color: var(--chart-ink);
+  padding: 0.35rem 0.7rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.talk-skip:hover {
+  background: var(--chart-water);
+}
+
+@media (max-width: 700px) {
+  .talk-list-row {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+
+  .talk-lanes {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 700px) {
+  .talk-title {
+    font-size: clamp(2.2rem, 8vw, 4rem);
+  }
+
+  .talk-h {
+    font-size: clamp(1.2rem, 3.2vw, 1.9rem);
+  }
+
+  .talk-mark {
+    font-size: clamp(1.15rem, 3vw, 1.6rem);
+  }
+}
+
+@media (max-height: 560px) {
+  .talk-slide::before,
+  .talk-chrome-hint {
+    display: none;
+  }
+
+  .talk-path-line {
+    display: none;
   }
 }

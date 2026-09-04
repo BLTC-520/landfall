@@ -1,6 +1,6 @@
 {
   "label": "live",
-  "recordedAt": "2026-08-17T01:23:39.571Z",
+  "recordedAt": "2026-09-04T03:29:28.853Z",
   "chainId": 31337,
   "rpcUrl": "http://127.0.0.1:8545",
   "deployment": {
@@ -29,12 +29,12 @@
     {
       "id": "deposit",
       "label": "origin deposit",
-      "hash": "0x35d128e56d69b51b68af1944cce85a052b0b83068cc798bbbc93da572305b029"
+      "hash": "0x27e2b4173be5a3ecad2c2cf75dbe7c742771794e6f21fe6d3503ae4556643305"
     },
     {
       "id": "register",
       "label": "register()",
-      "hash": "0x6e5dd88d1a9380421b4ae86307f057e6f4fd549fe13047ffd6c00c2f453a0bc4"
+      "hash": "0x1d27ae0e198848c0593c9b0af4ac6d04fa214eeea054d99727796b76ae774d37"
     },
     {
       "id": "frontrunControl",

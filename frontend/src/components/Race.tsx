@@ -1,7 +1,8 @@
+import type { Hash } from 'viem'
 import type { Deployment } from '../lib/chain'
-import { explorerTx } from '../lib/chain'
 import { signedUnits, truncHash, units } from '../lib/format'
 import type { LaneState, StepReceipt } from '../state/demo'
+import { HashLink } from './HashLink'
 
 /**
  * Frontend PRD 4, Section 1 - the hero. Two panels, identical inputs, both with SandwichBot armed.
@@ -18,28 +19,25 @@ interface Props {
   landfall: LaneState
   deployment: Deployment | null
   interceptedNoExit: boolean
+  onOpenReceipt: (hash: Hash) => void
 }
 
-function TxRow({ label, step, chainId }: { label: string; step: StepReceipt | null; chainId: number }) {
-  const href = step?.hash ? explorerTx(chainId, step.hash) : null
+function TxRow({
+  label,
+  step,
+  onOpen,
+}: {
+  label: string
+  step: StepReceipt | null
+  onOpen: (hash: Hash) => void
+}) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-1.5">
       <span className="text-caption text-chart-depth shrink-0">{label}</span>
       {step?.hash ? (
-        href ? (
-          <a
-            className="tnum text-caption text-chart-ink underline decoration-chart-depth/40 underline-offset-2 hover:decoration-chart-ink"
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {truncHash(step.hash)}
-          </a>
-        ) : (
-          <span className="tnum text-caption text-chart-ink">{truncHash(step.hash)}</span>
-        )
+        <HashLink hash={step.hash} onOpen={onOpen} />
       ) : (
-        <span className="tnum text-caption text-chart-depth/70">{step?.note ?? 'awaiting chain'}</span>
+        <span className="tnum text-caption text-chart-depth/70">{step?.note ?? '—'}</span>
       )}
     </div>
   )
@@ -47,16 +45,16 @@ function TxRow({ label, step, chainId }: { label: string; step: StepReceipt | nu
 
 function Lane({
   lane,
-  chainId,
   accent,
   deployment,
   noExitNote,
+  onOpen,
 }: {
   lane: LaneState
-  chainId: number
   accent: 'buoy' | 'clear'
   deployment: Deployment | null
   noExitNote?: string
+  onOpen: (hash: Hash) => void
 }) {
   const pnl = lane.attackerPnl
   const pnlPositive = pnl !== undefined && pnl > 0n
@@ -74,16 +72,16 @@ function Lane({
     >
       <h3 className="font-display text-h3 mb-1">{lane.label}</h3>
       <p className="text-caption text-chart-depth mb-4">
-        {lane.poolId ? <span className="tnum">{truncHash(lane.poolId, 12, 6)}</span> : 'awaiting chain'}
+        {lane.poolId ? <span className="tnum">{truncHash(lane.poolId, 12, 6)}</span> : '—'}
       </p>
 
       <div className="rule pt-3">
-        <TxRow label="attacker frontrun" step={lane.frontrun} chainId={chainId} />
-        <TxRow label="swap execution" step={lane.execution} chainId={chainId} />
+        <TxRow label="attacker frontrun" step={lane.frontrun} onOpen={onOpen} />
+        <TxRow label="swap execution" step={lane.execution} onOpen={onOpen} />
         <TxRow
           label="attacker backrun"
           step={lane.backrun ?? (noExitNote ? { id: 'x', label: 'x', hash: null, note: noExitNote } : null)}
-          chainId={chainId}
+          onOpen={onOpen}
         />
       </div>
 
@@ -111,17 +109,16 @@ function Lane({
   )
 }
 
-export function Race({ unprotected, landfall, deployment, interceptedNoExit }: Props) {
-  const chainId = deployment?.chainId ?? 0
+export function Race({ unprotected, landfall, deployment, interceptedNoExit, onOpenReceipt }: Props) {
   return (
     <div className="flex flex-col lg:flex-row gap-5">
-      <Lane lane={unprotected} chainId={chainId} accent="buoy" deployment={deployment} />
+      <Lane lane={unprotected} accent="buoy" deployment={deployment} onOpen={onOpenReceipt} />
       <Lane
         lane={landfall}
-        chainId={chainId}
         accent="clear"
         deployment={deployment}
         noExitNote={interceptedNoExit ? 'no exit — pool untouched' : undefined}
+        onOpen={onOpenReceipt}
       />
     </div>
   )

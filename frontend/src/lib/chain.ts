@@ -21,6 +21,7 @@ export const RPC_URL: string =
 export const EXPLORER_BASE: Record<number, string> = {
   11155111: 'https://sepolia.etherscan.io',
   84532: 'https://sepolia.basescan.org',
+  1301: 'https://sepolia.uniscan.xyz',
 }
 
 export interface Deployment {
@@ -35,7 +36,7 @@ export interface Deployment {
   fee: number
   tickSpacing: number
   poolId: Hash
-  salt: Hash
+  salt?: Hash
   /** Present for the plainly-hookless control pool used by the Race section. */
   plainPoolId?: Hash
   /** Human labels so the UI does not have to guess. */
